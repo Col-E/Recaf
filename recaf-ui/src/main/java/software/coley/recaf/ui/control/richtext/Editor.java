@@ -220,7 +220,7 @@ public class Editor extends BorderPane implements Closing {
 		if (selectedWordHighlighting != null)
 			selectedWordHighlighting.uninstall(this);
 		if (selectedBracketTracking != null)
-			selectedBracketTracking.close();
+			selectedBracketTracking.uninstall(this);
 		if (!syntaxPool.isShutdown())
 			syntaxPool.shutdownNow();
 	}
@@ -358,8 +358,23 @@ public class Editor extends BorderPane implements Closing {
 	 * <b>Must be called on FX thread.</b>
 	 */
 	public void redrawParagraphGraphics() {
-		int startParagraphIndex = Math.max(0, virtualFlow.getFirstVisibleIndex() - 1);
-		int endParagraphIndex = Math.min(codeArea.getParagraphs().size() - 1, virtualFlow.getLastVisibleIndex());
+		redrawParagraphGraphics(0, Integer.MAX_VALUE);
+	}
+
+	/**
+	 * Redraw visible paragraph graphics within the given range.
+	 * Paragraphs outside the visible area or folded away are skipped.
+	 * <br>
+	 * <b>Must be called on FX thread.</b>
+	 *
+	 * @param startParagraph
+	 * 		First paragraph index to redraw, inclusive.
+	 * @param endParagraph
+	 * 		Last paragraph index to redraw, inclusive.
+	 */
+	public void redrawParagraphGraphics(int startParagraph, int endParagraph) {
+		int startParagraphIndex = Math.max(startParagraph, Math.max(0, virtualFlow.getFirstVisibleIndex() - 1));
+		int endParagraphIndex = Math.min(endParagraph, Math.min(codeArea.getParagraphs().size() - 1, virtualFlow.getLastVisibleIndex()));
 		for (int i = startParagraphIndex; i <= endParagraphIndex; i++)
 			if (!codeArea.isFolded(i))
 				codeArea.recreateParagraphGraphic(i);
