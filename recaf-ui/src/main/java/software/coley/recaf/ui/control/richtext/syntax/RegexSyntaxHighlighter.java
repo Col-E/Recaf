@@ -1,6 +1,7 @@
 package software.coley.recaf.ui.control.richtext.syntax;
 
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 import org.fxmisc.richtext.model.StyleSpans;
 import org.fxmisc.richtext.model.StyleSpansBuilder;
 import org.slf4j.Logger;
@@ -9,7 +10,11 @@ import software.coley.recaf.analytics.logging.Logging;
 import software.coley.recaf.util.IntRange;
 import software.coley.recaf.util.RegexUtil;
 
-import java.util.*;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -33,6 +38,19 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 		this.rootRule = rootRule;
 	}
 
+	/**
+	 * @param rootRule
+	 * 		Root rule, constituting a language by its sub-rules.
+	 * @param maxSpans
+	 * 		Max span count to allow in output.
+	 * @param maxSpansPerLine
+	 * 		Max span count per line to allow in output.
+	 */
+	public RegexSyntaxHighlighter(@Nonnull RegexRule rootRule, int maxSpans, int maxSpansPerLine) {
+		super(maxSpans, maxSpansPerLine);
+		this.rootRule = rootRule;
+	}
+
 	@Nonnull
 	@Override
 	protected StyleSpans<Collection<String>> createStyleSpansImpl(@Nonnull String text, int start, int end) {
@@ -47,6 +65,11 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 			logger.error("Error creating style spans for text", t);
 			throw t;
 		}
+	}
+
+	@Override
+	protected long estimateScanLength(@Nonnull String text, int start, int end) {
+		return markedScanLength(rootRule, text, start, end);
 	}
 
 	@Nonnull
@@ -116,7 +139,8 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 	 *
 	 * @return Compiled regex pattern from the given rules.
 	 */
-	private static Pattern getCombinedPattern(List<RegexRule> rules) {
+	@Nonnull
+	private static Pattern getCombinedPattern(@Nonnull List<RegexRule> rules) {
 		// Cache results. Very likely to encounter rule-collection again which makes it wise to save
 		// the result instead of re-computing every time.
 		return patternCache.computeIfAbsent(rules, RegexSyntaxHighlighter::createCombinedPattern);
@@ -128,7 +152,8 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 	 *
 	 * @return Compiled regex pattern from the given rules.
 	 */
-	private static Pattern createCombinedPattern(List<RegexRule> rules) {
+	@Nonnull
+	private static Pattern createCombinedPattern(@Nonnull List<RegexRule> rules) {
 		// Dummy pattern
 		if (rules.isEmpty()) return RegexUtil.pattern("(?<EMPTY>EMPTY)");
 		StringBuilder sb = new StringBuilder();
@@ -147,11 +172,66 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 	 *
 	 * @return Rule with matching name as matched group.
 	 */
-	private static RegexRule getRuleFromMatcher(Collection<RegexRule> rules, Matcher matcher) {
+	@Nullable
+	private static RegexRule getRuleFromMatcher(@Nonnull Collection<RegexRule> rules, @Nonnull Matcher matcher) {
 		return rules.stream()
 				.filter(rule -> matcher.group(rule.name()) != null)
 				.findFirst()
 				.orElse(null);
+	}
+
+	/**
+	 * @param rule
+	 * 		Rule to scan for.
+	 * @param text
+	 * 		Text to scan.
+	 * @param start
+	 * 		Start index to scan from.
+	 * @param end
+	 * 		End index to scan to.
+	 *
+	 * @return Total length of all matches for the given rule in the given range.
+	 */
+	private static long markedScanLength(@Nonnull RegexRule rule, @Nonnull String text, int start, int end) {
+		long total = 0;
+		String open = rule.backtrackMark();
+		String close = rule.advanceMark();
+		if (open != null && close != null)
+			total += scanLength(text, start, end, open, close);
+		for (RegexRule subRule : rule.subRules())
+			total += markedScanLength(subRule, text, start, end);
+		return total;
+	}
+
+	/**
+	 * @param text
+	 * 		Text to scan.
+	 * @param start
+	 * 		Start index to scan from.
+	 * @param end
+	 * 		End index to scan to.
+	 * @param open
+	 * 		Opening mark to search for.
+	 * @param close
+	 * 		Closing mark to search for.
+	 *
+	 * @return Total length of all matches for the given opening and closing marks in the given range.
+	 */
+	private static long scanLength(@Nonnull String text, int start, int end, @Nonnull String open, @Nonnull String close) {
+		// Each closing mark is searched for at most once, since the opening marks are visited in order.
+		long total = 0;
+		int closer = 0;
+		for (int opener = text.indexOf(open, start); opener >= 0 && opener < end; opener = text.indexOf(open, opener + 1)) {
+			// A closing mark must come after at least one character of the body.
+			int bodyStart = opener + open.length() + 1;
+			if (closer != -1 && closer < bodyStart) {
+				closer = text.indexOf(close, bodyStart);
+				if (closer >= end)
+					closer = -1;
+			}
+			total += (closer == -1 ? end : closer) - opener;
+		}
+		return total;
 	}
 
 	/**
@@ -179,7 +259,7 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 		 * @param end
 		 * 		End offset in complete text.
 		 */
-		public Region(String text, Region parent, RegexRule rule, int start, int end) {
+		public Region(@Nonnull String text, @Nullable Region parent, @Nonnull RegexRule rule, int start, int end) {
 			this.text = text;
 			this.parent = parent;
 			this.rule = rule;
@@ -193,7 +273,7 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 		 * @param rules
 		 * 		Rules to match and split by.
 		 */
-		public void split(List<RegexRule> rules) {
+		public void split(@Nonnull List<RegexRule> rules) {
 			// Skip when no rules are given.
 			if (rules.isEmpty())
 				return;
@@ -227,7 +307,7 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 		 * @param builder
 		 * 		Builder to append to.
 		 */
-		public void visitBuilder(StyleSpansBuilder<Collection<String>> builder) {
+		public void visitBuilder(@Nonnull StyleSpansBuilder<Collection<String>> builder) {
 			int lastEnd = start;
 
 			// Add children
@@ -253,6 +333,7 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 		/**
 		 * @return List of classes for matching the {@link #rule} in this region.
 		 */
+		@Nonnull
 		public List<String> currentClasses() {
 			if (parent == null) return Collections.emptyList();
 			return Lists.combine(parent.currentClasses(), rule.classes());
@@ -261,6 +342,7 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 		/**
 		 * @return List of classes for unmatched sections in this region.
 		 */
+		@Nonnull
 		public List<String> unmatchedClasses() {
 			if (parent == null) return Collections.emptyList();
 			return Lists.combine(parent.unmatchedClasses(), parent.rule.classes());

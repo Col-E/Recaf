@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import software.coley.recaf.util.IntRange;
 import software.coley.recaf.util.StringUtil;
 
+import java.time.Duration;
 import java.util.Collection;
 import java.util.List;
 
@@ -306,6 +307,68 @@ class RegexSyntaxHighlighterTest {
 			assertTrue(matchedText.substring(0, matchedText.length() - 2).matches(JAVADOC_PATTERN));
 			assertEquals(modifiedText.indexOf('/'), restyledRange.start());
 			assertEquals(modifiedText.length() - 1, restyledRange.end());
+		}
+	}
+
+	@Nested
+	class InputGuards {
+		private static final RegexSyntaxHighlighter JAVA = new RegexSyntaxHighlighter(getJavaLanguage());
+
+		@Test
+		void hugeSingleLineIsUnstyled() {
+			String text = "int a=1;String s=\"x\";".repeat(250_000);
+			assertUnstyled(JAVA.createStyleSpans(text, 0, text.length()), text.length());
+		}
+
+		@Test
+		void unclosedCommentsAreRejectedBeforeMatching() {
+			String text = "/* x\n".repeat(100_000);
+			assertTimeoutPreemptively(Duration.ofSeconds(2), () ->
+					assertUnstyled(JAVA.createStyleSpans(text, 0, text.length()), text.length()));
+		}
+
+		@Test
+		void closedCommentsCostOnlyTheirLength() {
+			String text = "/* x */ int a;\n".repeat(20_000);
+			assertTrue(JAVA.estimateScanLength(text, 0, text.length()) <= text.length());
+		}
+
+		@Test
+		void unclosedCommentsExceedScanLimit() {
+			String text = "/* x\n".repeat(100_000);
+			assertTrue(JAVA.estimateScanLength(text, 0, text.length()) > AbstractSyntaxHighlighter.DEFAULT_MAX_SCAN_LENGTH);
+		}
+
+		@Test
+		void oddQuotesOverLongTextKeepRangeLength() {
+			String text = "String s = \"abc;\n".repeat(50_000) + "\"";
+			assertEquals(text.length(), JAVA.createStyleSpans(text, 0, text.length()).length());
+		}
+
+		@Test
+		void unterminatedTextBlockKeepsRangeLength() {
+			String text = "\"\"\"\n" + "int x = 1;\n".repeat(50_000);
+			assertEquals(text.length(), JAVA.createStyleSpans(text, 0, text.length()).length());
+		}
+
+		@Test
+		void spansPerLineOnPartialRangeAreCountedFromRangeStart() {
+			RegexSyntaxHighlighter highlighter = new RegexSyntaxHighlighter(getJavaLanguage(), 400_000, 10);
+			String prefix = "int a;\n".repeat(1_000);
+			String suffix = "int b;\n".repeat(1_000);
+			int start = 3_500;
+
+			String dense = prefix + "x /*c*/ ".repeat(20) + "\n" + suffix;
+			assertUnstyled(highlighter.createStyleSpans(dense, start, dense.length()), dense.length() - start);
+
+			String sparse = prefix + "x /*c*/\n" + suffix;
+			assertTrue(highlighter.createStyleSpans(sparse, start, sparse.length()).getSpanCount() > 1);
+		}
+
+		private static void assertUnstyled(StyleSpans<Collection<String>> spans, int length) {
+			assertEquals(1, spans.getSpanCount(), "Expected one unstyled span");
+			assertTrue(spans.getStyleSpan(0).getStyle().isEmpty(), "Expected no style classes");
+			assertEquals(length, spans.length());
 		}
 	}
 
