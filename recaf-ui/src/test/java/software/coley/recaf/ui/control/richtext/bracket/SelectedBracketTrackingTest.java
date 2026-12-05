@@ -1,5 +1,6 @@
 package software.coley.recaf.ui.control.richtext.bracket;
 
+import jakarta.annotation.Nonnull;
 import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.stage.Stage;
@@ -422,13 +423,13 @@ class SelectedBracketTrackingTest extends BaseFxTest {
 		}
 
 		@Override
-		public void install(Editor editor) {}
+		public void install(@Nonnull Editor editor) {}
 
 		@Override
-		public void uninstall(Editor editor) {}
+		public void uninstall(@Nonnull Editor editor) {}
 
 		@Override
-		public void apply(LineContainer container, int paragraph) {
+		public void apply(@Nonnull LineContainer container, int paragraph) {
 			paragraphs.add(paragraph);
 		}
 

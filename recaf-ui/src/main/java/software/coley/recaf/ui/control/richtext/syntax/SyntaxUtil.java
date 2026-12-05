@@ -38,6 +38,7 @@ public class SyntaxUtil {
 	 *
 	 * @return Range to restyle in order to fit the changed text.
 	 */
+	@Nonnull
 	public static IntRange getRangeForRestyle(@Nonnull String text,
 											  @Nonnull StyleSpans<Collection<String>> styleSpans,
 											  @Nullable SyntaxHighlighter syntaxHighlighter,
@@ -125,98 +126,35 @@ public class SyntaxUtil {
 	 *
 	 * @return Flat representation of ranges.
 	 */
-	public static List<IntRange> flatten(StyleSpans<Collection<String>> styleSpans) {
-		// Map the style spans (which only know their own length) into ranges that know their absolute positions.
-		List<StyledRange> styledRanges = new ArrayList<>();
-		int position = 0;
-		for (StyleSpan<Collection<String>> span : styleSpans) {
-			int length = span.getLength();
-			styledRanges.add(new StyledRange(new IntRange(position, position + length), span.getStyle()));
-			position += length;
-		}
-
-		// Flatten the ranges together where possible.
-		// For example, where each line represents a range, and letters are classes:
+	@Nonnull
+	public static List<IntRange> flatten(@Nonnull StyleSpans<Collection<String>> styleSpans) {
+		// Merge each run of adjacent spans into one range, keyed by the style of the run's first span.
+		// For example, where each line represents a span, and letters are classes:
 		//
 		// This sample will be merged into one range of A:
 		//
 		//  A
 		//  AB
 		//  A
-		int i = 0;
-		while (i < styledRanges.size() - 1) {
-			StyledRange current = styledRanges.get(i);
-			StyledRange next = styledRanges.get(i + 1);
-			if (current.canMergeInto(next)) {
-				current.merge(next);
-				styledRanges.remove(next);
-			} else {
-				i++;
+		List<IntRange> ranges = new ArrayList<>();
+		Collection<String> runStyle = null;
+		int runStart = 0;
+		int position = 0;
+		for (StyleSpan<Collection<String>> span : styleSpans) {
+			Collection<String> style = span.getStyle();
+
+			// Unstyled spans never absorb their neighbors, so each one ends the current run.
+			boolean extendsRun = runStyle != null && !runStyle.isEmpty() && style.containsAll(runStyle);
+			if (!extendsRun) {
+				if (position > runStart)
+					ranges.add(new IntRange(runStart, position));
+				runStyle = style;
+				runStart = position;
 			}
+			position += span.getLength();
 		}
-
-		// Map back to regular ranges.
-		return styledRanges.stream()
-				.map(StyledRange::getRange)
-				.filter(range -> !range.empty())
-				.toList();
-	}
-
-	/**
-	 * Range mapped to a {@link StyleSpan}.
-	 * Contains the collection of style classes of the span.
-	 */
-	private static class StyledRange {
-		private final Collection<String> style;
-		private IntRange range;
-
-		/**
-		 * @param range
-		 * 		Span range.
-		 * @param style
-		 * 		Span style classes.
-		 */
-		public StyledRange(@Nonnull IntRange range, @Nonnull Collection<String> style) {
-			this.range = range;
-			this.style = style;
-		}
-
-		/**
-		 * @return Span style classes.
-		 */
-		@Nonnull
-		public Collection<String> getStyle() {
-			return style;
-		}
-
-		/**
-		 * @return Span range.
-		 */
-		@Nonnull
-		public IntRange getRange() {
-			return range;
-		}
-
-		/**
-		 * @param other
-		 * 		Another range, should be the next range in a containing {@link List}.
-		 *
-		 * @return {@code true} when the given range contains all the classes of our current range.
-		 */
-		public boolean canMergeInto(@Nonnull StyledRange other) {
-			if (style.isEmpty()) return false;
-			return other.style.containsAll(style);
-		}
-
-		/**
-		 * Adds the length of the given range to our own.
-		 * Assumes the ranges are adjacent.
-		 *
-		 * @param other
-		 * 		Other range to merge into this one.
-		 */
-		public void merge(@Nonnull StyledRange other) {
-			range = range.extendForwards(other.range.length());
-		}
+		if (position > runStart)
+			ranges.add(new IntRange(runStart, position));
+		return ranges;
 	}
 }
