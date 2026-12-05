@@ -95,7 +95,6 @@ public class Editor extends BorderPane implements Closing {
 	private final EvictingQueue<KeyCode> recentKeys = EvictingQueue.create(5);
 	private ReadOnlyStyledDocument<Collection<String>, String, Collection<String>> lastDocumentSnapshot;
 	private ScrollReset lastScrollReset = null;
-	private CaretReset lastCaretReset = null;
 	private boolean typing;
 	private SelectedWordHighlighting selectedWordHighlighting;
 	private TabCompleter<?> tabCompleter;
@@ -148,13 +147,9 @@ public class Editor extends BorderPane implements Closing {
 		// which would be a huge pain in the ass.
 		codeArea.setUseInitialStyleForInsertion(false);
 
-		// Register a text change listener for updating caret/scroll positions after text updates.
+		// Register a text change listener for flagging typing and restoring the scroll position after text updates.
 		codeArea.plainTextChanges().addObserver(change -> {
 			typing = true;
-			if (lastCaretReset != null) {
-				lastCaretReset.changed(change);
-				lastCaretReset = null;
-			}
 			if (lastScrollReset != null) {
 				lastScrollReset.changed(change);
 				lastScrollReset = null;
@@ -420,21 +415,29 @@ public class Editor extends BorderPane implements Closing {
 		if (text == null)
 			text = "";
 
-		// Prepare reset of caret/scroll position
-		lastCaretReset = new CaretReset(codeArea.getCaretPosition());
+		// Nothing to do if the text is already what was asked for.
+		String current = getText();
+		TextDiff diff = TextDiff.between(current, text);
+		if (diff == null)
+			return;
+
+		// Prepare reset of scroll position, consumed by the change event of the replacement below.
 		lastScrollReset = new ScrollReset(virtualFlow.getFirstVisibleIndex());
 
-		// Replace the full text document
-		if (getTextLength() == 0) {
+		// Nothing to diff against in an empty document.
+		if (current.isEmpty()) {
 			codeArea.appendText(text);
-		} else {
-			codeArea.replaceText(text);
-
-			// Whole text replacement often results in the text not applying a restyle, resulting in all default text.
-			// Scheduling a restyle at the start ensures if this happens it gets fixed in the next FX update cycle.
-			if (!text.isBlank())
-				restyleAtPosition(0, 0);
+			return;
 		}
+
+		// Replace only the differing range, unless that range has folded paragraphs which are not safe to edit.
+		if (hasFoldedParagraph(diff.start(), diff.end()))
+			diff = new TextDiff(0, current.length(), text);
+		codeArea.replaceText(diff.start(), diff.end(), diff.replacement());
+
+		// Inserted text copies the style of its neighbors, which is stale for the replaced range.
+		if (!diff.replacement().isEmpty())
+			restyleAtPosition(diff.start(), diff.replacement().length());
 	}
 
 	/**
@@ -885,6 +888,23 @@ public class Editor extends BorderPane implements Closing {
 	}
 
 	/**
+	 * @param start
+	 * 		Start text offset of the range to check.
+	 * @param end
+	 * 		End text offset of the range to check.
+	 *
+	 * @return {@code true} when any paragraph in the given range is folded away.
+	 */
+	public boolean hasFoldedParagraph(int start, int end) {
+		int startParagraph = codeArea.offsetToPosition(start, TwoDimensional.Bias.Forward).getMajor();
+		int endParagraph = codeArea.offsetToPosition(end, TwoDimensional.Bias.Forward).getMajor();
+		for (int i = startParagraph; i <= endParagraph; i++)
+			if (codeArea.isFolded(i))
+				return true;
+		return false;
+	}
+
+	/**
 	 * Collapses the given paragraph range, hiding {@code startParagraph + 1} to {@code endParagraph},
 	 * {@code startParagraph} itself is kept as header.
 	 *
@@ -1215,23 +1235,6 @@ public class Editor extends BorderPane implements Closing {
 
 		private void changed(@Nonnull PlainTextChange change) {
 			showParagraphAtTop(firstIndex);
-		}
-	}
-
-	/**
-	 * Handles re-positioning the caret to the same location after the text document has been updated.
-	 *
-	 * @see #setText(String)
-	 */
-	private class CaretReset {
-		private final int pos;
-
-		CaretReset(int pos) {
-			this.pos = pos;
-		}
-
-		private void changed(@Nonnull PlainTextChange change) {
-			codeArea.moveTo(Math.min(codeArea.getLength(), pos));
 		}
 	}
 }
