@@ -2,7 +2,6 @@ package software.coley.recaf.services.script;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
-import regexodus.Matcher;
 import software.coley.recaf.util.RegexUtil;
 import software.coley.recaf.util.StringUtil;
 
@@ -12,6 +11,7 @@ import java.util.Comparator;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.regex.Matcher;
 
 /**
  * Utilities for augmenting Java source code to facilitate script compilation.

@@ -15,8 +15,6 @@ import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
 import org.slf4j.Logger;
-import regexodus.Matcher;
-import regexodus.Pattern;
 import software.coley.recaf.RecafConstants;
 import software.coley.recaf.analytics.logging.Logging;
 import software.coley.recaf.info.ClassInfo;
@@ -43,6 +41,8 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Class stub generator which implements a specific method with a user-defined expression.
@@ -1467,9 +1467,14 @@ public class ExpressionHostingClassStubGenerator extends ClassStubGenerator {
 		// Note: enum types cannot call 'super()' in their constructor.
 		if (constructorContext) {
 			code.append(") throws Throwable { ");
-			if (!AccessFlag.isEnum(classAccess) && !hasExplicitConstructorInvocation(expression))
-				appendParentConstructorInvocation(code, isNonStaticInnerClass());
-			appendDetachedOuterFieldAssignment(code);
+
+			// An explicit 'this(...)' or 'super(...)' in the expression must be the first statement of the constructor,
+			// so it takes the place of the implicit calls emitted here.
+			if (!hasExplicitConstructorInvocation(expression)) {
+				if (!AccessFlag.isEnum(classAccess))
+					appendParentConstructorInvocation(code, isNonStaticInnerClass());
+				appendDetachedOuterFieldAssignment(code);
+			}
 			code.append(ExpressionCompiler.EXPR_MARKER).append(" \n");
 		} else {
 			InheritanceVertex classVertex = inheritanceGraph.getVertex(className);
@@ -1666,8 +1671,33 @@ public class ExpressionHostingClassStubGenerator extends ClassStubGenerator {
 	 * @return {@code true} if the expression contains an explicit constructor invocation, {@code false} otherwise.
 	 */
 	private static boolean hasExplicitConstructorInvocation(@Nonnull String expression) {
-		// Cursed regex that matches 'this(...)' or 'super(...)' invocations while ignoring comments.
-		return RegexUtil.matches("^(?:(?:\\s+\\/\\/.*|\\/\\*.*?\\*\\/|[^*]\\/|\\/[^*]|[^*][^\\/])*?)\\K\\b(?:this|super)\\(", expression);
+		// Skip past any comments
+		int length = expression.length();
+		int i = 0;
+		while (i < length) {
+			if (Character.isWhitespace(expression.charAt(i))) {
+				i++;
+			} else if (expression.startsWith("//", i)) {
+				int lineEnd = expression.indexOf('\n', i);
+				if (lineEnd < 0) return false;
+				i = lineEnd + 1;
+			} else if (expression.startsWith("/*", i)) {
+				int commentEnd = expression.indexOf("*/", i + 2);
+				if (commentEnd < 0) return false;
+				i = commentEnd + 2;
+			} else {
+				break;
+			}
+		}
+
+		// Check for a call to another constructor
+		String keyword = expression.startsWith("this", i) ? "this" : expression.startsWith("super", i) ? "super" : null;
+		if (keyword == null)
+			return false;
+		int j = i + keyword.length();
+		while (j < length && Character.isWhitespace(expression.charAt(j)))
+			j++;
+		return j < length && expression.charAt(j) == '(';
 	}
 
 	/**

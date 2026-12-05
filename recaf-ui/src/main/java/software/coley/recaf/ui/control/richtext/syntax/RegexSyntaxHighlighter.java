@@ -4,8 +4,6 @@ import jakarta.annotation.Nonnull;
 import org.fxmisc.richtext.model.StyleSpans;
 import org.fxmisc.richtext.model.StyleSpansBuilder;
 import org.slf4j.Logger;
-import regexodus.Matcher;
-import regexodus.Pattern;
 import software.coley.collections.Lists;
 import software.coley.recaf.analytics.logging.Logging;
 import software.coley.recaf.util.IntRange;
@@ -13,6 +11,8 @@ import software.coley.recaf.util.RegexUtil;
 
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Regex backed syntax highlighter.
@@ -130,11 +130,11 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 	 */
 	private static Pattern createCombinedPattern(List<RegexRule> rules) {
 		// Dummy pattern
-		if (rules.isEmpty()) return RegexUtil.pattern("({EMPTY}EMPTY)");
+		if (rules.isEmpty()) return RegexUtil.pattern("(?<EMPTY>EMPTY)");
 		StringBuilder sb = new StringBuilder();
 		for (RegexRule rule : rules) {
 			String pattern = rule.regex();
-			sb.append("({").append(rule.name()).append("}").append(pattern).append(")|");
+			sb.append("(?<").append(rule.name()).append('>').append(pattern).append(")|");
 		}
 		return RegexUtil.pattern(sb.substring(0, sb.length() - 1));
 	}

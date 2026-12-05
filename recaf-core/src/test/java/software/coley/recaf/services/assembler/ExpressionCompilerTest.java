@@ -1067,8 +1067,8 @@ class ExpressionCompilerTest extends CompilerTestBase {
 		// you can only have one super() call in a constructor.
 		assembler.setMethodContext(bridge.getFirstDeclaredMethodByName("<init>"));
 		result = compile(assembler, "super(path);");
-		assertFalse(result.wasSuccess());
-		assertTrue(result.getDiagnostics().getFirst().message().contains("redundant explicit constructor invocation"));
+		assertSuccess(result);
+		assertEquals(1, countOccurrences(result.getAssembly(), "java/io/File.<init>"));
 
 		// The constructor expression should work if we don't supply a redundant super() call.
 		result = compile(assembler, "");
@@ -1211,6 +1211,39 @@ class ExpressionCompilerTest extends CompilerTestBase {
 				throw new LocalType();
 				""");
 		assertSuccess(result);
+	}
+
+	@Test
+	void explicitConstructorInvocationInExpressionReplacesImplicitOne() {
+		compileFull("DelegatingConstructor", """
+				public class DelegatingConstructor {
+					final int value;
+					public DelegatingConstructor() { this(0); }
+					public DelegatingConstructor(int value) { this.value = value; }
+				}
+				""");
+		JvmClassInfo delegating = get("DelegatingConstructor");
+		ExpressionCompiler assembler = recaf.get(ExpressionCompiler.class);
+		assembler.setClassContext(delegating);
+		assembler.setMethodContext(delegating.getDeclaredMethod("<init>", "()V"));
+
+		// Whitespace and comments may precede the explicit call, and the call may be spaced from its parenthesis.
+		assertSuccess(compile(assembler, "this(1);"));
+		assertSuccess(compile(assembler, "  // delegate\n  /* still before the call */ this (2);"));
+		assertSuccess(compile(assembler, "this(1); System.out.println(value);"));
+
+		// Identifiers that merely start with 'this' are not explicit calls, so the implicit super() is still needed.
+		assertSuccess(compile(assembler, "int thisValue = value; System.out.println(thisValue);"));
+		ExpressionResult implicit = compile(assembler, "System.out.println(value);");
+		assertSuccess(implicit);
+		assertEquals(1, countOccurrences(implicit.getAssembly(), "java/lang/Object.<init>"));
+	}
+
+	private static int countOccurrences(@Nonnull String text, @Nonnull String needle) {
+		int count = 0;
+		for (int i = text.indexOf(needle); i >= 0; i = text.indexOf(needle, i + needle.length()))
+			count++;
+		return count;
 	}
 
 	@Test

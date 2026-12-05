@@ -5,7 +5,6 @@ import jakarta.annotation.Nullable;
 import javafx.scene.input.KeyEvent;
 import org.fxmisc.richtext.CodeArea;
 import org.fxmisc.richtext.model.PlainTextChange;
-import regexodus.Matcher;
 import software.coley.recaf.ui.control.richtext.Editor;
 import software.coley.recaf.util.RegexUtil;
 
@@ -15,6 +14,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Predicate;
+import java.util.regex.Matcher;
 
 /**
  * A simple completer where completion candidate phrases are just words found in the current document.

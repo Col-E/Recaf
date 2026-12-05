@@ -29,7 +29,7 @@ import org.kordamp.ikonli.carbonicons.CarbonIcons;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import regexodus.Matcher;
+import java.util.regex.Matcher;
 
 /**
  * Search bar that cycles through matching {@link ClassElement} items in a {@link TreeView}.

@@ -1,12 +1,12 @@
 package software.coley.recaf.util;
 
 import org.slf4j.Logger;
-import regexodus.Matcher;
 import software.coley.recaf.ExitCodes;
 import software.coley.recaf.analytics.logging.Logging;
 
 import java.lang.reflect.InaccessibleObjectException;
 import java.lang.reflect.InvocationTargetException;
+import java.util.regex.Matcher;
 
 /**
  * Validates JFX is on the classpath.

@@ -3,7 +3,6 @@ package software.coley.recaf.services.script;
 import jakarta.annotation.Nonnull;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
-import regexodus.Matcher;
 import org.slf4j.Logger;
 import software.coley.observables.ObservableBoolean;
 import software.coley.observables.ObservableCollection;
@@ -18,6 +17,7 @@ import java.nio.file.*;
 import java.util.*;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.regex.Matcher;
 
 /**
  * Manages local script files.
@@ -29,7 +29,7 @@ import java.util.concurrent.Future;
 @ApplicationScoped
 public class ScriptManager implements Service {
 	public static final String SERVICE_ID = "script-manager";
-	private static final String TAG_PATTERN = "//(\\s+)?@({key}\\S+)\\s+({value}.+)";
+	private static final String TAG_PATTERN = "//(\\s+)?@(?<key>\\S+)\\s+(?<value>.+)";
 	private static final Logger logger = Logging.get(ScriptManager.class);
 	private final ObservableCollection<ScriptFile, List<ScriptFile>> scriptFiles = new ObservableCollection<>(ArrayList::new);
 	private final ScriptManagerConfig config;

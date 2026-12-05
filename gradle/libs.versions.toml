@@ -38,7 +38,6 @@ picocli = "4.7.7"
 pe = "2.2.3"
 procyon = "0.6.0"
 reactfx = { strictly = "2.0-M5" } # won't get updates, dead
-regex = "0.1.19"
 richtextfx = "bb63ddb997" # fork based on 0.11.7 with folding performance improvements
 treemapfx = "1.1.0"
 vineflower = "1.12.0"
@@ -138,8 +137,6 @@ pe = { module = "com.github.cademtz:JavaPeParser", version.ref = "pe" }
 procyon = { module = "org.bitbucket.mstrobel:procyon-compilertools", version.ref = "procyon" }
 
 reactfx = { module = "org.reactfx:reactfx", version.ref = "reactfx" }
-
-regex = { module = "com.github.tommyettinger:regexodus", version.ref = "regex" }
 
 # richtextfx = { module = "org.fxmisc.richtext:richtextfx", version.ref = "richtextfx" }
 richtextfx = { module = "com.github.Col-E:RichTextFX", version.ref = "richtextfx" }

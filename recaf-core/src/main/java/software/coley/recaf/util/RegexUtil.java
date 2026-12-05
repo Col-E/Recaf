@@ -3,12 +3,12 @@ package software.coley.recaf.util;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import org.slf4j.Logger;
-import regexodus.Matcher;
-import regexodus.Pattern;
 import software.coley.recaf.analytics.logging.Logging;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * Some common regular expression functions and cache for compiled patterns.
@@ -19,7 +19,7 @@ public class RegexUtil {
 	private static final Logger logger = Logging.get(RegexUtil.class);
 	private static final Map<String, RegexValidation> FAILED_PATTERNS = new HashMap<>();
 	private static final Map<String, ThreadLocalPattern> PATTERNS = new HashMap<>();
-	private static final ThreadLocalPattern INVALID_PATTERN = new ThreadLocalPattern(new Pattern("^$"));
+	private static final ThreadLocalPattern INVALID_PATTERN = new ThreadLocalPattern(Pattern.compile("^$"));
 
 	/**
 	 * @param pattern
@@ -33,7 +33,7 @@ public class RegexUtil {
 		RegexValidation result = FAILED_PATTERNS.get(pattern);
 		if (result == null) {
 			try {
-				new Pattern(pattern);
+				Pattern.compile(pattern);
 				result = RegexValidation.VALID;
 			} catch (Throwable t) {
 				// Record new invalid pattern.
@@ -121,7 +121,7 @@ public class RegexUtil {
 		if (FAILED_PATTERNS.containsKey(regex))
 			return INVALID_PATTERN;
 		try {
-			return new ThreadLocalPattern(new Pattern(regex));
+			return new ThreadLocalPattern(Pattern.compile(regex));
 		} catch (Throwable t) {
 			FAILED_PATTERNS.put(regex, new RegexValidation(false, t.getMessage()));
 			logger.error("Invalid regex pattern", t);
@@ -150,8 +150,7 @@ public class RegexUtil {
 				matcher = pattern.matcher(input);
 				tlc.set(matcher);
 			} else {
-				matcher.flush();
-				matcher.setTarget(input);
+				matcher.reset(input);
 			}
 			return matcher;
 		}

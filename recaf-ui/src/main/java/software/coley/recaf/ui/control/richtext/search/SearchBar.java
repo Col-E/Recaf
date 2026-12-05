@@ -25,7 +25,6 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import org.fxmisc.richtext.CodeArea;
 import org.kordamp.ikonli.carbonicons.CarbonIcons;
-import regexodus.Matcher;
 import software.coley.collections.Lists;
 import software.coley.recaf.ui.config.KeybindingConfig;
 import software.coley.recaf.ui.control.AbstractSearchBar;
@@ -37,6 +36,7 @@ import software.coley.recaf.util.*;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
 
 /**
  * Search bar component, with layout and functionality inspired from IntelliJ's.
@@ -573,7 +573,10 @@ public class SearchBar implements EditorComponent, EventHandler<KeyEvent> {
 
 		@Nonnull
 		static Match match(int start, int end, @Nonnull Matcher matcher) {
-			return new Match(new IntRange(start, end), matcher.groups());
+			String[] groups = new String[matcher.groupCount() + 1];
+			for (int i = 0; i < groups.length; i++)
+				groups[i] = matcher.group(i);
+			return new Match(new IntRange(start, end), groups);
 		}
 
 		@Override

@@ -26,13 +26,13 @@ class RegexSyntaxHighlighterTest {
 			* @param foo
 			*/
 			void one(String foo);
-							
+			
 			/**
 			* two
 			* @param bar
 			*/
 			void two(String bar);
-							
+			
 			/**
 			* three
 			* @return it does not

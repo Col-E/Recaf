@@ -6,7 +6,6 @@ import jakarta.enterprise.context.Dependent;
 import org.objectweb.asm.AnnotationVisitor;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Type;
-import regexodus.Pattern;
 import software.coley.recaf.RecafConstants;
 import software.coley.recaf.info.ClassInfo;
 import software.coley.recaf.info.JvmClassInfo;
@@ -37,6 +36,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 /**
  * A transformer that collects kotlin metadata and offers utilities to process it.
@@ -78,11 +78,11 @@ public class KotlinMetadataCollectionTransformer implements JvmClassTransformer,
 					if (!descriptor.equals("Lkotlin/jvm/JvmName;"))
 						return null;
 					return new AnnotationVisitor(RecafConstants.getAsmVersion()) {
-						private static final Pattern NAME_PATTERN = RegexUtil.pattern("\\w{1, 50}");
+						private static final Pattern NAME_PATTERN = RegexUtil.pattern("\\w{1,50}");
 
 						@Override
 						public void visit(String name, Object value) {
-							if ("name".equals(name) && value instanceof String sourceName && NAME_PATTERN.matches(sourceName)) {
+							if ("name".equals(name) && value instanceof String sourceName && NAME_PATTERN.matcher(sourceName).matches()) {
 								kotlinClassMappings.addClass(ownerName, initialClassState.getPackageName() + '/' + sourceName);
 							}
 						}

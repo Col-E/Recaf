@@ -2,7 +2,6 @@ package software.coley.recaf.util;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
-import regexodus.Matcher;
 import software.coley.recaf.util.collect.primitive.Int2IntMap;
 import software.coley.recaf.util.collect.primitive.IntList;
 import software.coley.recaf.util.io.ByteHeaderUtil;
@@ -22,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
+import java.util.regex.Matcher;
 
 /**
  * Various utilities for {@link String} manipulation.

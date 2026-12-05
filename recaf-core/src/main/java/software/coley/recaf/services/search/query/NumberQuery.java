@@ -2,13 +2,14 @@ package software.coley.recaf.services.search.query;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
-import regexodus.Matcher;
 import software.coley.recaf.info.FileInfo;
 import software.coley.recaf.path.FilePathNode;
 import software.coley.recaf.services.search.FileSearchVisitor;
 import software.coley.recaf.services.search.ResultSink;
 import software.coley.recaf.services.search.match.NumberPredicate;
 import software.coley.recaf.util.NumberUtil;
+
+import java.util.regex.Matcher;
 
 import static software.coley.recaf.util.RegexUtil.getMatcher;
 

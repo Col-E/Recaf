@@ -35,7 +35,6 @@ dependencies {
     api(libs.picocli)
     api(libs.procyon)
     api(libs.jlinker)
-    api(libs.regex)
     api(libs.bundles.jasm) {
         exclude group: 'com.github.jumanji144.dex'
     }

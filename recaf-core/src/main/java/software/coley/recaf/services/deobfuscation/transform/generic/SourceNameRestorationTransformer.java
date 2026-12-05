@@ -2,7 +2,6 @@ package software.coley.recaf.services.deobfuscation.transform.generic;
 
 import jakarta.annotation.Nonnull;
 import jakarta.enterprise.context.Dependent;
-import regexodus.Pattern;
 import software.coley.recaf.info.JvmClassInfo;
 import software.coley.recaf.services.transform.JvmClassTransformer;
 import software.coley.recaf.services.transform.JvmTransformerContext;
@@ -12,6 +11,8 @@ import software.coley.recaf.util.visitors.SkippingClassVisitor;
 import software.coley.recaf.workspace.model.Workspace;
 import software.coley.recaf.workspace.model.bundle.JvmClassBundle;
 import software.coley.recaf.workspace.model.resource.WorkspaceResource;
+
+import java.util.regex.Pattern;
 
 /**
  * A transformer that creates mappings to rename obfuscated classes based on any remaining {@code SourceFile} attribute.
@@ -34,11 +35,11 @@ public class SourceNameRestorationTransformer implements JvmClassTransformer {
 		// Extract the source-file attribute contents, see if its reasonable
 		// and then add it to the mappings.
 		initialClassState.getClassReader().accept(new SkippingClassVisitor() {
-			private static final Pattern SOURCE_NAME_PATTERN = RegexUtil.pattern("\\w{1, 50}\\.(?:java|kt)");
+			private static final Pattern SOURCE_NAME_PATTERN = RegexUtil.pattern("\\w{1,50}\\.(?:java|kt)");
 
 			@Override
 			public void visitSource(String source, String debug) {
-				if (source == null || source.isBlank() || !SOURCE_NAME_PATTERN.matches(source))
+				if (source == null || source.isBlank() || !SOURCE_NAME_PATTERN.matcher(source).matches())
 					return;
 				String name = initialClassState.getName();
 				String sourceName = source.substring(0, Math.max(source.lastIndexOf(".java"), source.lastIndexOf(".kt")));

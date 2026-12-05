@@ -2,8 +2,9 @@ package software.coley.recaf.services.search.match;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
-import regexodus.Pattern;
 import software.coley.recaf.util.RegexUtil;
+
+import java.util.regex.Pattern;
 
 /**
  * Matcher for regular expressions over strings.
