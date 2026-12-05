@@ -49,7 +49,13 @@ public class ClassLoaderInternals {
 		if (ucp == null)
 			return Collections.emptyList();
 		Class<?> ucpClass = ucp.getClass();
-		Field path = ReflectUtil.getDeclaredField(ucpClass, "path");
+		Field path;
+		try {
+			path = ReflectUtil.getDeclaredField(ucpClass, "path");
+		} catch (NoSuchFieldException ex) {
+			// Renamed in Java 27
+			path = ReflectUtil.getDeclaredField(ucpClass, "searchPath");
+		}
 		return (List<URL>) path.get(ucp);
 	}
 
