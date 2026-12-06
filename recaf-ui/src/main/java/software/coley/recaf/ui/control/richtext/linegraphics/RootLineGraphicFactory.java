@@ -100,15 +100,10 @@ public class RootLineGraphicFactory extends AbstractLineGraphicFactory implement
 		for (LineGraphicFactory factory : factories)
 			factory.apply(lineContainer, paragraph);
 
-		// Wrap so the padding of the HBox expands the space of the 'lineno'.
-		BorderPane wrapper = new BorderPane(lineContainer);
-		wrapper.getStyleClass().add("lineno");
-		// Note: The dimensions you will see on 'wrapper' do not appear to map its effective bounds.
-		// We used to set the cursor to DEFAULT here, but this led to the editor's TEXT cursor being
-		// replaced even when the visible bounds of this wrapper were not intersected with, and all
-		// sub-nodes of the wrapper were marked as mouse-transparent.
-		// The solution for now seems to just not specify a cursor.
-		return wrapper;
+		// The padded content sizes the container, so the 'lineno' background fills the gutter cell.
+		// No cursor is set here, as a cursor on this node replaces the editor's TEXT cursor even where nothing shows.
+		lineContainer.getStyleClass().add("lineno");
+		return lineContainer;
 	}
 
 	@Override
