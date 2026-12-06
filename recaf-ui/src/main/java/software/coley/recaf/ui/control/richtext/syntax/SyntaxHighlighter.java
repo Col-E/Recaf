@@ -1,9 +1,7 @@
 package software.coley.recaf.ui.control.richtext.syntax;
 
 import jakarta.annotation.Nonnull;
-import org.fxmisc.richtext.model.PlainTextChange;
 import org.fxmisc.richtext.model.StyleSpans;
-import org.objectweb.asm.ClassReader;
 import software.coley.recaf.ui.control.richtext.Editor;
 import software.coley.recaf.ui.control.richtext.EditorComponent;
 import software.coley.recaf.util.IntRange;
@@ -49,7 +47,7 @@ public interface SyntaxHighlighter extends EditorComponent {
 	 * @return Expanded range to style.
 	 * By default, returns the given range.
 	 *
-	 * @see SyntaxUtil#getRangeForRestyle(String, StyleSpans, SyntaxHighlighter, PlainTextChange) Usage of this method.
+	 * @see SyntaxUtil#getRangeForRestyle(String, SyntaxUtil.StyleSpanSource, SyntaxHighlighter, int, int)
 	 */
 	@Nonnull
 	default IntRange expandRange(@Nonnull String text, int initialStart, int initialEnd) {

@@ -3,19 +3,13 @@ package software.coley.recaf.ui.control.richtext.syntax;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import org.fxmisc.richtext.model.PlainTextChange;
-import org.fxmisc.richtext.model.StyleSpan;
 import org.fxmisc.richtext.model.StyleSpans;
-import org.slf4j.Logger;
-import software.coley.collections.Lists;
-import software.coley.recaf.analytics.logging.Logging;
 import software.coley.recaf.util.IntRange;
 
-import java.util.ArrayList;
 import java.util.Collection;
-import java.util.Collections;
-import java.util.List;
 
-import static java.lang.Math.*;
+import static java.lang.Math.max;
+import static java.lang.Math.min;
 
 /**
  * Various syntax utils, mostly for range computations.
@@ -23,75 +17,47 @@ import static java.lang.Math.*;
  * @author Matt Coley
  */
 public class SyntaxUtil {
-	private static final Logger logger = Logging.get(SyntaxUtil.class);
+	// Initial distance either side of a change that is searched for flattened span boundaries.
+	// Doubled until the search succeeds.
+	private static final int INITIAL_RADIUS = 256;
 
 	/**
+	 * Finds the range to re-highlight for a change, widened to top-level flattened span and line boundaries.
+	 *
 	 * @param text
-	 * 		Full document text.
-	 * @param styleSpans
-	 * 		Existing style-spans for the full document text.
+	 * 		Full document text, after the change.
+	 * @param spanSource
+	 * 		Style spans of the document, after the change.
 	 * @param syntaxHighlighter
 	 * 		Existing highlighter to use for {@link SyntaxHighlighter#expandRange(String, int, int)}.
 	 * 		May be {@code null} to skip this process.
-	 * @param change
-	 * 		The change made in the editor's text.
+	 * @param changeStart
+	 * 		Start of the changed text in {@code text}. See {@link #changeRange(PlainTextChange)}.
+	 * @param changeEnd
+	 * 		End of the changed text in {@code text}, exclusive.
 	 *
 	 * @return Range to restyle in order to fit the changed text.
 	 */
 	@Nonnull
 	public static IntRange getRangeForRestyle(@Nonnull String text,
-											  @Nonnull StyleSpans<Collection<String>> styleSpans,
-											  @Nullable SyntaxHighlighter syntaxHighlighter,
-											  @Nonnull PlainTextChange change) {
-		int textLength = text.length();
-		if (textLength == 0) return IntRange.EMPTY;
-
-		// Get range of change
-		String inserted = change.getInserted();
-		String removed = change.getRemoved();
-		int changeStart = change.getPosition();
-		int changeEnd;
-		if (!inserted.isBlank()) {
-			changeEnd = change.getInsertionEnd();
-		} else if (!removed.isBlank()) {
-			changeEnd = change.getRemovalEnd();
-		} else {
-			changeEnd = changeStart + Math.abs(change.getNetLength());
-		}
+	                                          @Nonnull StyleSpanSource spanSource,
+	                                          @Nullable SyntaxHighlighter syntaxHighlighter,
+	                                          int changeStart, int changeEnd) {
+		int length = text.length();
+		if (length == 0) return IntRange.EMPTY;
 
 		// Expand the range to the boundaries of top-level flattened style-spans.
+		//
 		// If you change a character in the middle of a multi-line comment, this will make the
 		// bounds fit from '/*' to '*/'. This way when we pass the range to the styler it operates on a range
 		// that previously matched a top-level rule. In most cases it will make the same match again.
-		int styleStart;
-		int styleEnd;
-		List<IntRange> topLevelSpanRanges = SyntaxUtil.flatten(styleSpans);
-		try {
-			// Find where the change start and end positions would be inserted into the flattened ranges.
-			IntRange startMarker = new IntRange(changeStart - 1, changeStart);
-			IntRange endMarker = new IntRange(changeEnd - 1, changeEnd);
-			int searchEnd = topLevelSpanRanges.size() - 1;
-			int startIndex = abs(Lists.binarySearch(topLevelSpanRanges, startMarker));
-			int endIndex = abs(Lists.binarySearch(topLevelSpanRanges, endMarker, startIndex, searchEnd));
-
-			// Normalize binary search results.
-			int size = topLevelSpanRanges.size() - 1;
-			startIndex = min(size, max(0, startIndex));
-			endIndex = min(size, max(0, endIndex));
-
-			// Map to positions in the text.
-			styleStart = topLevelSpanRanges.get(startIndex).start();
-			styleEnd = topLevelSpanRanges.get(endIndex).end();
-		} catch (Exception ex) {
-			logger.error("Failed to get span range for change", ex);
-			throw new IllegalStateException(ex);
-		}
-
-		// Fit to paragraph start/end (newline boundaries)
-		styleStart = Math.min(styleStart, text.substring(0, styleStart).lastIndexOf('\n') + 1);
-		styleEnd = Math.max(styleEnd, text.indexOf('\n', styleEnd - 1));
+		int lastIndex = length - 1;
+		int styleStart = flattenedSpanAt(spanSource, length, min(lastIndex, max(0, changeStart - 1))).start();
+		int styleEnd = flattenedSpanAt(spanSource, length, min(lastIndex, max(0, changeEnd - 1))).end();
+		IntRange range = fitToLines(text, styleStart, styleEnd);
 
 		// Allow the syntax highlighter implementation to reshape the range.
+		//
 		// Building on the example from before with multi-line comments, lets say you delete the last '/' that
 		// closes a multi-line comment. The existing range up until here will cut off at the end of the prior range
 		// of the multi-line comment. But now that the comment is open, it will continue until the next '*/'.
@@ -99,62 +65,152 @@ public class SyntaxUtil {
 		// Because of this, we let the syntax highlighter implementations expand the range if they have constructs
 		// like multi-line comments.
 		if (syntaxHighlighter != null) {
-			IntRange expandedRange = syntaxHighlighter.expandRange(text, styleStart, styleEnd);
-			styleStart = Math.min(styleStart, expandedRange.start());
-			styleEnd = Math.max(styleEnd, expandedRange.end());
-
-			// Fit to paragraph start/end (newline boundaries) again
-			styleStart = Math.min(styleStart, text.substring(0, styleStart).lastIndexOf('\n') + 1);
-			styleEnd = Math.max(styleEnd, text.indexOf('\n', styleEnd - 1));
+			IntRange expandedRange = syntaxHighlighter.expandRange(text, range.start(), range.end());
+			range = fitToLines(text, min(range.start(), expandedRange.start()), max(range.end(), expandedRange.end()));
 		}
 
-		return new IntRange(styleStart, styleEnd);
+		return range;
 	}
 
 	/**
-	 * The {@link StyleSpans} of RichTextFX are not a tree-like structure. If you have something you wish to style in
-	 * the middle of another block, you have to create three blocks instead of having a sub-range in the parent span.
-	 * <br>
-	 * Having to deal with this layout is kind of annoying when regenerating styles. To deal with that, we flatten cases
-	 * as described prior into a single range. If it were ideally represented as a tree, we are stripping all but the
-	 * base layer.
-	 * <br>
-	 * Usage of this can be seen in {@link #getRangeForRestyle(String, StyleSpans, SyntaxHighlighter, PlainTextChange)}.
+	 * @param change
+	 * 		The change made in the editor's text.
 	 *
-	 * @param styleSpans
-	 * 		Collection of {@link StyleSpan}.
-	 *
-	 * @return Flat representation of ranges.
+	 * @return Range of the changed text.
 	 */
 	@Nonnull
-	public static List<IntRange> flatten(@Nonnull StyleSpans<Collection<String>> styleSpans) {
-		// Merge each run of adjacent spans into one range, keyed by the style of the run's first span.
-		// For example, where each line represents a span, and letters are classes:
-		//
-		// This sample will be merged into one range of A:
-		//
-		//  A
-		//  AB
-		//  A
-		List<IntRange> ranges = new ArrayList<>();
-		Collection<String> runStyle = null;
-		int runStart = 0;
-		int position = 0;
-		for (StyleSpan<Collection<String>> span : styleSpans) {
-			Collection<String> style = span.getStyle();
+	public static IntRange changeRange(@Nonnull PlainTextChange change) {
+		int changeStart = change.getPosition();
+		if (!change.getInserted().isBlank())
+			return new IntRange(changeStart, change.getInsertionEnd());
+		if (!change.getRemoved().isBlank())
+			return new IntRange(changeStart, change.getRemovalEnd());
+		return new IntRange(changeStart, changeStart + Math.abs(change.getNetLength()));
+	}
 
-			// Unstyled spans never absorb their neighbors, so each one ends the current run.
-			boolean extendsRun = runStyle != null && !runStyle.isEmpty() && style.containsAll(runStyle);
-			if (!extendsRun) {
-				if (position > runStart)
-					ranges.add(new IntRange(runStart, position));
-				runStyle = style;
-				runStart = position;
-			}
-			position += span.getLength();
+	/**
+	 * @param text
+	 * 		Full document text.
+	 * @param start
+	 * 		Start of the range.
+	 * @param end
+	 * 		End of the range, exclusive.
+	 *
+	 * @return Range covering the same lines.
+	 */
+	@Nonnull
+	private static IntRange fitToLines(@Nonnull String text, int start, int end) {
+		int lineStart = text.lastIndexOf('\n', start - 1) + 1;
+		int newline = text.indexOf('\n', end - 1);
+		int lineEnd = newline < 0 ? text.length() : newline;
+		return new IntRange(min(start, lineStart), max(end, lineEnd));
+	}
+
+	/**
+	 * Finds the top-level flattened span containing a position.
+	 *
+	 * @param spanSource
+	 * 		Source of style spans.
+	 * @param length
+	 * 		Length of the full document.
+	 * @param position
+	 * 		Position within the flattened span.
+	 *
+	 * @return Bounds of the flattened span containing the position.
+	 */
+	@Nonnull
+	private static IntRange flattenedSpanAt(@Nonnull StyleSpanSource spanSource, int length, int position) {
+		for (int radius = INITIAL_RADIUS; ; radius *= 2) {
+			int from = max(0, position - radius);
+			int to = min(length, position + radius);
+			StyleSpans<Collection<String>> styleSpans = spanSource.getStyleSpans(from, to);
+			IntRange flattened = flattenedSpanInWindow(styleSpans, from, to, length, position);
+			if (flattened != null) return flattened;
 		}
-		if (position > runStart)
-			ranges.add(new IntRange(runStart, position));
-		return ranges;
+	}
+
+	/**
+	 * @param spans
+	 * 		Style spans of the window {@code [from, to)}.
+	 * @param from
+	 * 		Start of the window.
+	 * @param to
+	 * 		End of the window, exclusive.
+	 * @param length
+	 * 		Length of the full document.
+	 * @param position
+	 * 		Position within the window.
+	 *
+	 * @return Bounds of the flattened span containing the position,
+	 * or {@code null} when the window does not hold the whole flattened span.
+	 */
+	@Nullable
+	private static IntRange flattenedSpanInWindow(@Nonnull StyleSpans<Collection<String>> spans,
+	                                              int from, int to, int length, int position) {
+		// Populate the start offsets of each span in the window.
+		int count = spans.getSpanCount();
+		int[] starts = new int[count];
+		int offset = from;
+		for (int i = 0; i < count; i++) {
+			starts[i] = offset;
+			offset += spans.getStyleSpan(i).getLength();
+		}
+
+		// Find the last span that starts at or before the position.
+		int index = count - 1;
+		while (starts[index] > position) index--;
+
+		// Walk backwards from the position to find the first span that is not absorbed by the flattened span.
+		// The flattened span starts at the first absorbed span, or the start of the text if the window reaches it.
+		int boundary = -1;
+		for (int i = index; i >= 0; i--) {
+			boolean knownStart = from == 0 || starts[i] > from;
+			if (knownStart && spans.getStyleSpan(i).getStyle().isEmpty()) {
+				boundary = i;
+				break;
+			}
+		}
+		if (boundary < 0) {
+			// The start of the text is also a boundary, but only if the window reaches it.
+			if (from > 0) return null;
+			boundary = 0;
+		}
+
+		// We walk forwards until we find a span that is not absorbed by the flattened span.
+		Collection<String> flattenedStyle = spans.getStyleSpan(boundary).getStyle();
+		int flattenedStart = starts[boundary];
+		for (int i = boundary + 1; i < count; i++) {
+			// Skip to the next span if this one is absorbed by the flattened span.
+			Collection<String> style = spans.getStyleSpan(i).getStyle();
+			if (!flattenedStyle.isEmpty() && style.containsAll(flattenedStyle))
+				continue;
+
+			// If this span isn't absorbed, end it here.
+			if (starts[i] > position)
+				return new IntRange(flattenedStart, starts[i]);
+
+			flattenedStyle = style;
+			flattenedStart = starts[i];
+		}
+
+		// We can only be sure of the end of the flattened span if the window reaches the end of the text.
+		return to == length ? new IntRange(flattenedStart, length) : null;
+	}
+
+	/**
+	 * Supplies style spans for a window of the document, so that range computation does not need all of them.
+	 */
+	@FunctionalInterface
+	public interface StyleSpanSource {
+		/**
+		 * @param from
+		 * 		Start offset of the window, inclusive.
+		 * @param to
+		 * 		End offset of the window, exclusive.
+		 *
+		 * @return Style spans covering the window, with a total length of {@code to - from}.
+		 */
+		@Nonnull
+		StyleSpans<Collection<String>> getStyleSpans(int from, int to);
 	}
 }

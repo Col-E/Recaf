@@ -176,13 +176,10 @@ public class Editor extends BorderPane implements Closing {
 						// Pass to syntax highlighter.
 						if (syntaxHighlighter != null) {
 							for (PlainTextChange change : changes) {
-								schedule(syntaxPool, FALLBACK_STYLE_RESULT, () -> {
-									String text = getText();
-									IntRange range = SyntaxUtil.getRangeForRestyle(text, getStyleSpans(), syntaxHighlighter, change);
-									int start = range.start();
-									int end = range.end();
-									return new StyleResult(syntaxHighlighter.createStyleSpans(text, start, end), start);
-								}, result -> setStyleSpans(result.position(), result.spans()));
+								IntRange changed = SyntaxUtil.changeRange(change);
+								schedule(syntaxPool, FALLBACK_STYLE_RESULT,
+										() -> restyle(changed.start(), changed.end()),
+										result -> setStyleSpans(result.position(), result.spans()));
 							}
 						}
 
@@ -310,8 +307,8 @@ public class Editor extends BorderPane implements Closing {
 	}
 
 	/**
-	 * The passed inputs for the position will be modified as per
-	 * {@link SyntaxUtil#getRangeForRestyle(String, StyleSpans, SyntaxHighlighter, PlainTextChange)}.
+	 * The passed inputs for the position will be widened as per
+	 * {@link SyntaxUtil#getRangeForRestyle(String, SyntaxUtil.StyleSpanSource, SyntaxHighlighter, int, int)}.
 	 * For this reason, you do not have to be super exact with the given values.
 	 *
 	 * @param position
@@ -324,15 +321,31 @@ public class Editor extends BorderPane implements Closing {
 	@Nonnull
 	public CompletableFuture<Void> restyleAtPosition(int position, int length) {
 		if (syntaxHighlighter != null) {
-			return schedule(syntaxPool, FALLBACK_STYLE_RESULT, () -> {
-				IntRange range = SyntaxUtil.getRangeForRestyle(getText(), getStyleSpans(),
-						syntaxHighlighter, new PlainTextChange(position, "", ".".repeat(length)));
-				int start = range.start();
-				int end = range.end();
-				return new StyleResult(syntaxHighlighter.createStyleSpans(getText(), start, end), start);
-			}, result -> setStyleSpans(result.position(), result.spans()));
+			return schedule(syntaxPool, FALLBACK_STYLE_RESULT,
+					() -> restyle(position, position + length),
+					result -> setStyleSpans(result.position(), result.spans()));
 		}
 		return CompletableFuture.completedFuture(null);
+	}
+
+	/**
+	 * Highlights the area around a changed range of the document. Runs on the syntax thread.
+	 *
+	 * @param changeStart
+	 * 		Start of the changed text.
+	 * @param changeEnd
+	 * 		End of the changed text, exclusive.
+	 *
+	 * @return Styles for the range to restyle, and its start.
+	 */
+	@Nonnull
+	private StyleResult restyle(int changeStart, int changeEnd) {
+		// Text and styles come from one snapshot, so the range is computed on the text it is applied to.
+		var document = codeArea.getContent().snapshot();
+		String text = document.getText();
+		IntRange range = SyntaxUtil.getRangeForRestyle(text, document::getStyleSpans, syntaxHighlighter, changeStart, changeEnd);
+		int start = range.start();
+		return new StyleResult(syntaxHighlighter.createStyleSpans(text, start, range.end()), start);
 	}
 
 	/**
@@ -372,14 +385,6 @@ public class Editor extends BorderPane implements Closing {
 		for (int i = startParagraphIndex; i <= endParagraphIndex; i++)
 			if (!codeArea.isFolded(i))
 				codeArea.recreateParagraphGraphic(i);
-	}
-
-	/**
-	 * @return Current style spans for the entire document.
-	 */
-	@Nonnull
-	public StyleSpans<Collection<String>> getStyleSpans() {
-		return codeArea.getStyleSpans(0, getTextLength());
 	}
 
 	/**
