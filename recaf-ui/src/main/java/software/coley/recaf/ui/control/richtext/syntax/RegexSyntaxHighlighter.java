@@ -15,7 +15,6 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -27,8 +26,8 @@ import java.util.regex.Pattern;
  */
 public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 	private static final Logger logger = Logging.get(RegexSyntaxHighlighter.class);
-	private static final Map<List<RegexRule>, Pattern> patternCache = new ConcurrentHashMap<>();
 	private final RegexRule rootRule;
+	private final CompiledRules compiledRules;
 
 	/**
 	 * @param rootRule
@@ -36,6 +35,7 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 	 */
 	public RegexSyntaxHighlighter(@Nonnull RegexRule rootRule) {
 		this.rootRule = rootRule;
+		this.compiledRules = CompiledRules.compile(rootRule.subRules());
 	}
 
 	/**
@@ -49,6 +49,7 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 	public RegexSyntaxHighlighter(@Nonnull RegexRule rootRule, int maxSpans, int maxSpansPerLine) {
 		super(maxSpans, maxSpansPerLine);
 		this.rootRule = rootRule;
+		this.compiledRules = CompiledRules.compile(rootRule.subRules());
 	}
 
 	@Nonnull
@@ -56,7 +57,7 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 	protected StyleSpans<Collection<String>> createStyleSpansImpl(@Nonnull String text, int start, int end) {
 		try {
 			Region region = new Region(text, null, rootRule, start, end);
-			region.split(rootRule.subRules());
+			region.split(compiledRules);
 
 			StyleSpansBuilder<Collection<String>> builder = new StyleSpansBuilder<>();
 			region.visitBuilder(builder);
@@ -134,53 +135,6 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 	}
 
 	/**
-	 * @param rules
-	 * 		Rules to match against.
-	 *
-	 * @return Compiled regex pattern from the given rules.
-	 */
-	@Nonnull
-	private static Pattern getCombinedPattern(@Nonnull List<RegexRule> rules) {
-		// Cache results. Very likely to encounter rule-collection again which makes it wise to save
-		// the result instead of re-computing every time.
-		return patternCache.computeIfAbsent(rules, RegexSyntaxHighlighter::createCombinedPattern);
-	}
-
-	/**
-	 * @param rules
-	 * 		Rules to match against.
-	 *
-	 * @return Compiled regex pattern from the given rules.
-	 */
-	@Nonnull
-	private static Pattern createCombinedPattern(@Nonnull List<RegexRule> rules) {
-		// Dummy pattern
-		if (rules.isEmpty()) return RegexUtil.pattern("(?<EMPTY>EMPTY)");
-		StringBuilder sb = new StringBuilder();
-		for (RegexRule rule : rules) {
-			String pattern = rule.regex();
-			sb.append("(?<").append(rule.name()).append('>').append(pattern).append(")|");
-		}
-		return RegexUtil.pattern(sb.substring(0, sb.length() - 1));
-	}
-
-	/**
-	 * @param rules
-	 * 		Rules to search for.
-	 * @param matcher
-	 * 		Matcher to pull rule name from using matched group's name.
-	 *
-	 * @return Rule with matching name as matched group.
-	 */
-	@Nullable
-	private static RegexRule getRuleFromMatcher(@Nonnull Collection<RegexRule> rules, @Nonnull Matcher matcher) {
-		return rules.stream()
-				.filter(rule -> matcher.group(rule.name()) != null)
-				.findFirst()
-				.orElse(null);
-	}
-
-	/**
 	 * @param rule
 	 * 		Rule to scan for.
 	 * @param text
@@ -235,6 +189,84 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 	}
 
 	/**
+	 * Compiled rules for a language, including all sub-rules.
+	 */
+	private static final class CompiledRules {
+		private final Pattern pattern;
+		private final RegexRule[] rules;
+		private final CompiledRules[] subRules;
+		private final int[] groups;
+
+		/**
+		 * @param pattern
+		 * 		Combined pattern of all rules.
+		 * @param rules
+		 * 		Rule list, in precedence order.
+		 * @param subRules
+		 * 		Sub-rules for each rule, in precedence order.
+		 * @param groups
+		 * 		Wrapper group numbers for each rule, in precedence order.
+		 */
+		private CompiledRules(@Nonnull Pattern pattern, @Nonnull RegexRule[] rules,
+		                      @Nonnull CompiledRules[] subRules, @Nonnull int[] groups) {
+			this.pattern = pattern;
+			this.rules = rules;
+			this.subRules = subRules;
+			this.groups = groups;
+		}
+
+		/**
+		 * @param rules
+		 * 		Rules to match against, in precedence order.
+		 *
+		 * @return Compiled rules including those of all sub-rules, or {@code null} if there is nothing to match.
+		 */
+		@Nullable
+		private static CompiledRules compile(@Nonnull List<RegexRule> rules) {
+			if (rules.isEmpty())
+				return null;
+
+			// Combine the rules into one pattern joined with '|', where each rule is wrapped in a group named after it.
+			StringBuilder sb = new StringBuilder();
+			for (RegexRule rule : rules)
+				sb.append("(?<").append(rule.name()).append('>').append(rule.regex()).append(")|");
+			sb.setLength(sb.length() - 1);
+			Pattern pattern = RegexUtil.pattern(sb.toString());
+
+			// Wrapper group numbers must come from the compiled pattern, since the rule regexes have groups of their own.
+			Map<String, Integer> namedGroups = pattern.namedGroups();
+			int[] groups = new int[rules.size()];
+			RegexRule[] ruleArray = rules.toArray(new RegexRule[0]);
+			CompiledRules[] subRules = new CompiledRules[ruleArray.length];
+			for (int i = 0; i < ruleArray.length; i++) {
+				// Invalid rules (duplicate or malformed names, bad regex) are replaced by a pattern that
+				// never matches non-empty text. The rules have no groups in it, so there is nothing to match.
+				Integer group = namedGroups.get(ruleArray[i].name());
+				if (group == null)
+					return null;
+
+				groups[i] = group;
+				subRules[i] = compile(ruleArray[i].subRules());
+			}
+			return new CompiledRules(pattern, ruleArray, subRules, groups);
+		}
+
+		/**
+		 * @param matcher
+		 * 		Matcher of {@link #pattern} that has just found a match.
+		 *
+		 * @return Index of the rule whose wrapper group took part in the match.
+		 */
+		private int matchedRuleIndex(@Nonnull Matcher matcher) {
+			// The rules are joined with '|', so only one rule's wrapper group can take part in a match.
+			for (int i = 0; i < groups.length; i++)
+				if (matcher.start(groups[i]) >= 0)
+					return i;
+			throw new IllegalStateException("No rule matched");
+		}
+	}
+
+	/**
 	 * Splittable region breaking down rule matches into ranges and sub-ranges.
 	 */
 	public static class Region {
@@ -270,12 +302,12 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 		/**
 		 * Splits this node into subregions based on the given rules.
 		 *
-		 * @param rules
-		 * 		Rules to match and split by.
+		 * @param compiled
+		 * 		Compiled rules to match and split by, or {@code null} when there are none.
 		 */
-		public void split(@Nonnull List<RegexRule> rules) {
+		private void split(@Nullable CompiledRules compiled) {
 			// Skip when no rules are given.
-			if (rules.isEmpty())
+			if (compiled == null)
 				return;
 
 			// Match within give region
@@ -283,17 +315,16 @@ public class RegexSyntaxHighlighter extends AbstractSyntaxHighlighter {
 			if (localText.isEmpty())
 				return;
 
-			Matcher matcher = getCombinedPattern(rules).matcher(localText);
+			Matcher matcher = compiled.pattern.matcher(localText);
 			while (matcher.find()) {
 				// Create region from found match
 				int localStart = matcher.start();
 				int localEnd = matcher.end();
-				RegexRule matchedRule = getRuleFromMatcher(rules, matcher);
-				Region localChild = new Region(text, this, matchedRule, start + localStart, start + localEnd);
+				int ruleIndex = compiled.matchedRuleIndex(matcher);
+				Region localChild = new Region(text, this, compiled.rules[ruleIndex], start + localStart, start + localEnd);
 
 				// Break the new region into smaller ones if the rule associated with the match has sub-rules.
-				List<RegexRule> subrules = matchedRule.subRules();
-				if (!subrules.isEmpty()) localChild.split(subrules);
+				localChild.split(compiled.subRules[ruleIndex]);
 
 				// Add child (splitting technically handled in output logic)
 				children.add(localChild);
