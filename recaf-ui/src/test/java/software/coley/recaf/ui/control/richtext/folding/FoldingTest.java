@@ -1,14 +1,11 @@
 package software.coley.recaf.ui.control.richtext.folding;
 
-import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.stage.Stage;
 import org.fxmisc.richtext.model.StyleSpan;
 import org.fxmisc.richtext.model.StyleSpans;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import software.coley.recaf.ui.BaseFxTest;
 import software.coley.recaf.ui.control.richtext.Editor;
@@ -19,35 +16,17 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * Tests for {@link Editor} paragraph folding.
  */
 class FoldingTest extends BaseFxTest {
 	private static final String TEXT = "line1\nline2\nline3\nline4\nline5\nline6\nline7\nline8";
-	private static boolean fxAvailable;
-
-	@BeforeAll
-	static void startFx() {
-		try {
-			CountDownLatch started = new CountDownLatch(1);
-			Platform.startup(started::countDown);
-			fxAvailable = started.await(10, TimeUnit.SECONDS);
-		} catch (IllegalStateException e) {
-			fxAvailable = true; //already running
-		} catch (Throwable ignored) {
-			fxAvailable = false;
-		}
-	}
 
 	@Test
 	void testFoldHidesParagraphs() {
@@ -226,34 +205,16 @@ class FoldingTest extends BaseFxTest {
 	}
 
 	private void onEditor(String text, Consumer<Editor> action) {
-		assumeTrue(fxAvailable, "FX platform unavailable");
-
-		AtomicReference<Throwable> error = new AtomicReference<>();
-		CountDownLatch done = new CountDownLatch(1);
-		Platform.runLater(() -> {
+		runOnFx(() -> {
 			var stage = new Stage();
 			try {
 				Editor editor = new Editor();
 				stage.setScene(new Scene(editor, 400, 300));
 				editor.setText(text);
 				action.accept(editor);
-			} catch (Throwable t) {
-				error.set(t);
 			} finally {
 				stage.hide();
-				done.countDown();
 			}
 		});
-
-		try {
-			assertTrue(done.await(30, TimeUnit.SECONDS), "FX task timed out");
-		} catch (InterruptedException e) {
-			throw new IllegalStateException(e);
-		}
-		if (error.get() != null) {
-			if (error.get() instanceof RuntimeException re) throw re;
-			if (error.get() instanceof Error err) throw err;
-			throw new IllegalStateException(error.get());
-		}
 	}
 }

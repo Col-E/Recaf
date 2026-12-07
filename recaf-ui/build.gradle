@@ -15,6 +15,7 @@ javafx {
 dependencies {
     implementation project(':recaf-core')
     testImplementation(testFixtures(project(":recaf-core")))
+    testRuntimeOnly(libs.monocle)
 
     implementation(libs.acc.agent)
     implementation(libs.atlantafx)
@@ -52,6 +53,12 @@ shadowJar {
     dependencies {
         exclude(dependency(javaFxIncludeInDist ? 'invalid:invalid:invalid' : 'org.openjfx:.*:.*'))
     }
+}
+
+test {
+    systemProperty 'glass.platform', 'Monocle'
+    systemProperty 'monocle.platform', 'Headless'
+    systemProperty 'prism.order', 'sw'
 }
 
 apply from: '../gradle/tasks.gradle'

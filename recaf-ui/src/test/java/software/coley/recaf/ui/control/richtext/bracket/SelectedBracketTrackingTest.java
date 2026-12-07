@@ -1,13 +1,11 @@
 package software.coley.recaf.ui.control.richtext.bracket;
 
 import jakarta.annotation.Nonnull;
-import javafx.application.Platform;
 import javafx.scene.Scene;
 import javafx.stage.Stage;
 import org.fxmisc.richtext.CodeArea;
 import org.fxmisc.richtext.model.StyleSpans;
 import org.fxmisc.richtext.model.StyleSpansBuilder;
-import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.Answers;
@@ -23,12 +21,8 @@ import software.coley.recaf.util.IntRange;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.junit.jupiter.api.Assumptions.assumeTrue;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.when;
 
@@ -445,11 +439,7 @@ class SelectedBracketTrackingTest extends BaseFxTest {
 	 */
 	static abstract class FxEditorBase {
 		void onEditor(String text, java.util.function.BiConsumer<Editor, SelectedBracketTracking> action) {
-			assumeTrue(fxAvailable, "FX platform unavailable");
-
-			AtomicReference<Throwable> error = new AtomicReference<>();
-			CountDownLatch done = new CountDownLatch(1);
-			Platform.runLater(() -> {
+			runOnFx(() -> {
 				Stage stage = new Stage();
 				try {
 					Editor editor = new Editor();
@@ -461,38 +451,10 @@ class SelectedBracketTrackingTest extends BaseFxTest {
 					editor.applyCss();
 					editor.layout();
 					action.accept(editor, tracking);
-				} catch (Throwable t) {
-					error.set(t);
 				} finally {
 					stage.hide();
-					done.countDown();
 				}
 			});
-
-			try {
-				assertTrue(done.await(30, TimeUnit.SECONDS), "FX task timed out");
-			} catch (InterruptedException e) {
-				throw new IllegalStateException(e);
-			}
-			Throwable t = error.get();
-			if (t instanceof RuntimeException re) throw re;
-			if (t instanceof Error err) throw err;
-			if (t != null) throw new IllegalStateException(t);
-		}
-	}
-
-	private static boolean fxAvailable;
-
-	@BeforeAll
-	static void startFx() {
-		try {
-			CountDownLatch started = new CountDownLatch(1);
-			Platform.startup(started::countDown);
-			fxAvailable = started.await(10, TimeUnit.SECONDS);
-		} catch (IllegalStateException e) {
-			fxAvailable = true; // already running
-		} catch (Throwable ignored) {
-			fxAvailable = false;
 		}
 	}
 }

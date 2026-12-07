@@ -33,6 +33,7 @@ lljzip = "2.9.2"
 rainbowgum = "0.8.2"
 mapping-io = "0.8.0"
 mockito = "5.23.0"
+monocle = "21.0.2" # no builds for newer JavaFX, headless platform for tests, move to build-in javafx headless later
 natural-order = "1.1"
 picocli = "4.7.7"
 pe = "2.2.3"
@@ -127,6 +128,7 @@ rainbowgum-slf4j = { module = "io.jstach.rainbowgum:rainbowgum-slf4j", version.r
 mapping-io = { module = "net.fabricmc:mapping-io", version.ref = "mapping-io" }
 
 mockito = { module = "org.mockito:mockito-core", version.ref = "mockito" }
+monocle = { module = "org.testfx:openjfx-monocle", version.ref = "monocle" }
 
 natural-order = { module = "net.grey-panther:natural-comparator", version.ref = "natural-order" }
 
