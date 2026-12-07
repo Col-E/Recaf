@@ -158,11 +158,14 @@ public abstract class AbstractLineItemTracking<T extends Comparable<T>, L extend
 	 * @param line
 	 * 		Line number to get items for.
 	 *
-	 * @return Matched items on the given line.
+	 * @return Copy of the items on the given line.
 	 */
 	@Nonnull
 	public List<T> getItemsOnLine(int line) {
-		synchronized (items) {return items.getOrDefault(line, Collections.emptyList());}
+		synchronized (items) {
+			List<T> list = items.get(line);
+			return list == null ? Collections.emptyList() : List.copyOf(list);
+		}
 	}
 
 	/**
@@ -173,18 +176,20 @@ public abstract class AbstractLineItemTracking<T extends Comparable<T>, L extend
 	 */
 	@Nullable
 	public T getFirstItemOnLine(int line) {
-		List<T> items = getItemsOnLine(line);
-		if (items.isEmpty())
-			return null;
-		return items.getFirst();
+		synchronized (items) {
+			List<T> list = items.get(line);
+			return list == null || list.isEmpty() ? null : list.getFirst();
+		}
 	}
 
 	/**
-	 * @return Map of all items by line number.
+	 * @return Copy of the map of all items by line number. Safe to iterate, but does not reflect later changes.
 	 */
 	@Nonnull
 	public NavigableMap<Integer, List<T>> getItems() {
-		return Collections.synchronizedNavigableMap(items);
+		NavigableMap<Integer, List<T>> copy = new TreeMap<>();
+		synchronized (items) {items.forEach((line, list) -> copy.put(line, List.copyOf(list)));}
+		return Collections.unmodifiableNavigableMap(copy);
 	}
 
 	/**
@@ -220,7 +225,10 @@ public abstract class AbstractLineItemTracking<T extends Comparable<T>, L extend
 	@Override
 	public void accept(PlainTextChange change) {
 		// Skip if there is no associated editor, or there are no items to update
-		if (editor == null || items.isEmpty()) return;
+		if (editor == null) return;
+		synchronized (items) {
+			if (items.isEmpty()) return;
+		}
 
 		// TODO: There are some edge cases where the tracking of item indicators will fail, and we just
 		//  delete them. Deleting an empty line before a line with an error will void it.
@@ -265,7 +273,7 @@ public abstract class AbstractLineItemTracking<T extends Comparable<T>, L extend
 
 	/**
 	 * Shifts items beyond the given range by {@code 1 + (endLine - startLine)}.
-	 * Items in the removed range are deleted.
+	 * Listeners are notified once.
 	 *
 	 * @param startLine
 	 * 		Starting range of lines inserted <i>(inclusive)</i>.
@@ -274,27 +282,14 @@ public abstract class AbstractLineItemTracking<T extends Comparable<T>, L extend
 	 */
 	protected void onLinesInserted(int startLine, int endLine) {
 		logger.debugging(l -> l.trace("Lines inserted: {}-{}", startLine, endLine));
-		TreeSet<Map.Entry<Integer, List<T>>> set = new TreeSet<>((o1, o2) -> Integer.compare(o2.getKey(), o1.getKey()));
-		set.addAll(items.entrySet());
-		set.stream()
-				.filter(e -> e.getKey() >= startLine)
-				.forEach(e -> {
-					int line = e.getKey();
-					List<T> list = e.getValue();
-
-					// Shift all items down by the shift amount.
-					int shift = 1 + endLine - startLine;
-					removeByLine(line);
-					list.forEach(i -> {
-						logger.debugging(l -> l.trace("Move item '{}' down {} lines", i, shift));
-						addItem(withLine(i, line + shift));
-					});
-				});
+		int shift = 1 + endLine - startLine;
+		if (shiftItems(startLine, startLine - 1, shift))
+			notifyListeners("Exception thrown when shifting items for inserted lines");
 	}
 
 	/**
 	 * Shifts items beyond the given range by {@code endLine - startLine}.
-	 * Items in the removed range are deleted.
+	 * Items in the removed range are deleted. Listeners are notified once.
 	 *
 	 * @param startLine
 	 * 		Starting range of lines removed <i>(inclusive)</i>.
@@ -303,28 +298,47 @@ public abstract class AbstractLineItemTracking<T extends Comparable<T>, L extend
 	 */
 	protected void onLinesRemoved(int startLine, int endLine) {
 		logger.debugging(l -> l.trace("Lines removed: {}-{}", startLine, endLine));
+		int shift = endLine - startLine;
+		if (shiftItems(startLine, endLine, -shift))
+			notifyListeners("Exception thrown when shifting items for removed lines");
+	}
 
-		// We will want to sort the order of removed lines so we
-		TreeSet<Map.Entry<Integer, List<T>>> set = new TreeSet<>(Map.Entry.comparingByKey());
-		synchronized (items) {set.addAll(items.entrySet());}
-		set.stream()
-				.filter(e -> e.getKey() >= startLine)
-				.forEach(e -> {
-					int line = e.getKey();
-					List<T> list = e.getValue();
+	/**
+	 * Moves all items on lines at or after {@code fromLine} in one pass, dropping those on lines in
+	 * {@code fromLine} to {@code dropToLine} <i>(inclusive)</i>.
+	 *
+	 * @param fromLine
+	 * 		First line affected.
+	 * @param dropToLine
+	 * 		Last line to delete items on, or less than {@code fromLine} to delete none.
+	 * @param shift
+	 * 		Number of lines to move surviving items by.
+	 *
+	 * @return {@code true} when any items were moved or deleted.
+	 */
+	private boolean shiftItems(int fromLine, int dropToLine, int shift) {
+		synchronized (items) {
+			NavigableMap<Integer, List<T>> affected = items.tailMap(fromLine, true);
+			if (affected.isEmpty())
+				return false;
 
-					// Shift all items up by the shift amount
-					int shift = endLine - startLine;
-					removeByLine(line);
-
-					// Don't add item back if it's in the removed range
-					list.stream()
-							.filter(i -> getLine(i) < startLine || getLine(i) > endLine)
-							.forEach(i -> {
-								logger.debugging(l -> l.trace("Move item '{}' up {} lines", i, shift));
-								addItem(withLine(i, line - shift));
-							});
-				});
+			// Detach the affected entries before re-adding, as moved entries can land on lines still in the range.
+			List<Map.Entry<Integer, List<T>>> detached = new ArrayList<>(affected.entrySet());
+			affected.clear();
+			for (Map.Entry<Integer, List<T>> entry : detached) {
+				int line = entry.getKey();
+				if (line <= dropToLine)
+					continue;
+				int newLine = line + shift;
+				List<T> moved = new ArrayList<>(entry.getValue().size());
+				for (T item : entry.getValue()) {
+					logger.debugging(l -> l.trace("Move item '{}' {} lines", item, shift));
+					moved.add(withLine(item, newLine));
+				}
+				items.put(newLine, moved);
+			}
+			return true;
+		}
 	}
 
 	@Override

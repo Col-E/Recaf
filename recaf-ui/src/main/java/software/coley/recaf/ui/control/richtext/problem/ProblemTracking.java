@@ -43,18 +43,20 @@ public class ProblemTracking extends AbstractLineItemTracking<Problem, ProblemIn
 	 * {@code false} when the problem instance was not contained in the problems map.
 	 */
 	public boolean removeByInstance(@Nonnull Problem problem) {
-		List<Problem> list;
-		synchronized (items) {list = items.get(problem.line());}
-		if (list != null) {
-			boolean updated = list.removeIf(p -> p == problem);
-			if (updated)
-				notifyListeners("Exception thrown when removing problem from tracking");
-			// if list empty, remove the entry
-			if (list.isEmpty())
-				items.remove(problem.line());
-			return updated;
+		boolean updated = false;
+		synchronized (items) {
+			List<Problem> list = items.get(problem.line());
+			if (list != null) {
+				updated = list.removeIf(p -> p == problem);
+
+				// Don't leave empty lists behind.
+				if (list.isEmpty())
+					items.remove(problem.line());
+			}
 		}
-		return false;
+		if (updated)
+			notifyListeners("Exception thrown when removing problem from tracking");
+		return updated;
 	}
 
 	/**
