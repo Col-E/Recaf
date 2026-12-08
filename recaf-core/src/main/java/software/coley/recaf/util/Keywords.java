@@ -50,9 +50,9 @@ public class Keywords {
 
 	/**
 	 * @param name
-	 * 		Variable name to check.
+	 * 		Variable, field or method name to check.
 	 *
-	 * @return {@code true} when the variable name contains a reserved Java keyword.
+	 * @return {@code true} when the name contains a reserved Java keyword.
 	 */
 	public static boolean containsVariableKeyword(@Nonnull String name) {
 		return containsSetWord(name, keywordsWithoutVarSafe);

@@ -7,8 +7,6 @@ import software.coley.recaf.info.member.FieldMember;
 import software.coley.recaf.info.member.LocalVariable;
 import software.coley.recaf.info.member.MethodMember;
 
-import java.util.Set;
-
 import static software.coley.recaf.util.Keywords.*;
 
 /**
@@ -17,8 +15,6 @@ import static software.coley.recaf.util.Keywords.*;
  * @author Matt Coley
  */
 public class IncludeKeywordNameFilter extends NameGeneratorFilter {
-	private static final Set<String> methodExemptions = Set.of("record");
-
 	/**
 	 * @param next
 	 * 		Next filter to link. Chaining filters allows for {@code thisFilter && nextFilter}.
@@ -37,15 +33,14 @@ public class IncludeKeywordNameFilter extends NameGeneratorFilter {
 
 	@Override
 	public boolean shouldMapField(@Nonnull ClassInfo owner, @Nonnull FieldMember info) {
-		if (containsKeyword(info.getName()))
+		if (containsVariableKeyword(info.getName()))
 			return true;
 		return super.shouldMapField(owner, info);
 	}
 
 	@Override
 	public boolean shouldMapMethod(@Nonnull ClassInfo owner, @Nonnull MethodMember info) {
-		String name = info.getName();
-		if (containsKeyword(name) && !methodExemptions.contains(name))
+		if (containsVariableKeyword(info.getName()))
 			return true;
 		return super.shouldMapMethod(owner, info);
 	}
