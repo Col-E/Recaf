@@ -63,6 +63,7 @@ public class HexEditor extends BorderPane {
 	private final VBox topContent = new VBox();
 	private final HexOperations ops = newHexOperations();
 	private final EventHandler<ContextMenuEvent> contextMenuHandler = this::onContextMenuRequested;
+	private final ContextMenu contextMenu;
 	private final Node rowHeader;
 	private HexSearchBar searchBar;
 	private Consumer<byte[]> commitAction;
@@ -79,6 +80,7 @@ public class HexEditor extends BorderPane {
 	@Inject
 	public HexEditor(@Nonnull HexConfig config) {
 		this.config = config;
+		this.contextMenu = createContextMenu();
 		getStyleClass().add("hex-view");
 		flow = VirtualFlow.createVertical(rows, row -> new HexRow(config, rowCount, ops, row));
 		flow.setFocusTraversable(true);
@@ -100,6 +102,8 @@ public class HexEditor extends BorderPane {
 	private void registerInputListeners() {
 		NodeEvents.addKeyPressHandler(flow, ops.keyListener());
 		NodeEvents.addMousePressHandler(flow, e -> {
+			contextMenu.hide();
+
 			if (!e.isPrimaryButtonDown())
 				return;
 
@@ -169,6 +173,24 @@ public class HexEditor extends BorderPane {
 			}
 		}
 
+		double screenX = event.getScreenX();
+		double screenY = event.getScreenY();
+		if (event.isKeyboardTrigger()) {
+			Bounds bounds = flow.localToScreen(flow.getBoundsInLocal());
+			if (bounds != null) {
+				screenX = bounds.getMinX() + 12;
+				screenY = bounds.getMinY() + 12;
+			}
+		}
+		contextMenu.show(flow, screenX, screenY);
+		event.consume();
+	}
+
+	/**
+	 * @return Context menu for the byte grid.
+	 */
+	@Nonnull
+	private ContextMenu createContextMenu() {
 		MenuItem cut = Menus.action("hex.cut", CarbonIcons.CUT, this::cutSelection);
 		MenuItem copy = Menus.action("hex.copy", CarbonIcons.COPY, this::copySelection);
 		MenuItem paste = Menus.action("hex.paste", CarbonIcons.PASTE, this::pasteClipboard);
@@ -179,18 +201,7 @@ public class HexEditor extends BorderPane {
 			copy.setDisable(!hasSelection);
 			paste.setDisable(!canPasteClipboard());
 		});
-
-		double screenX = event.getScreenX();
-		double screenY = event.getScreenY();
-		if (event.isKeyboardTrigger()) {
-			Bounds bounds = flow.localToScreen(flow.getBoundsInLocal());
-			if (bounds != null) {
-				screenX = bounds.getMinX() + 12;
-				screenY = bounds.getMinY() + 12;
-			}
-		}
-		menu.show(flow, screenX, screenY);
-		event.consume();
+		return menu;
 	}
 
 	/**
@@ -279,6 +290,7 @@ public class HexEditor extends BorderPane {
 	 */
 	public void dispose() {
 		flow.removeEventHandler(ContextMenuEvent.CONTEXT_MENU_REQUESTED, contextMenuHandler);
+		contextMenu.hide();
 		if (searchBar != null)
 			searchBar.dispose();
 		if (executor != null)
