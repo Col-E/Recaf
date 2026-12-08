@@ -487,11 +487,14 @@ public class WorkspaceRootTreeNode extends WorkspaceTreeNode {
 	private String interceptDirectoryName(@Nullable String directory) {
 		if (directory == null)
 			return null;
-		List<String> split = StringUtil.fastSplit(directory, true, '/');
-		int max = explorerConfig.getMaxTreeDirectoryDepth();
-		if (split.size() > max)
-			return StringUtil.cutOffAtNth(directory, '/', max) + "...";
-		return directory;
+
+		// Cut to max length and depth.
+		int maxLength = explorerConfig.getMaxTreeDirectoryLength();
+		String filtered = directory.length() > maxLength ? directory.substring(0, maxLength) : directory;
+		filtered = StringUtil.cutOffAtNth(filtered, '/', explorerConfig.getMaxTreeDirectoryDepth());
+
+		// Show '...' if we had to filter the name.
+		return filtered.length() == directory.length() ? directory : filtered + "...";
 	}
 
 	/**

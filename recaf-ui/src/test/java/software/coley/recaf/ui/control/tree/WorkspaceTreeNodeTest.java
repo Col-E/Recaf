@@ -37,9 +37,9 @@ import software.coley.recaf.test.dummy.HelloWorld;
 import software.coley.recaf.test.dummy.StringConsumer;
 import software.coley.recaf.test.dummy.VariedModifierFields;
 import software.coley.recaf.ui.config.WorkspaceExplorerConfig;
-import software.coley.recaf.util.io.ZipCreationUtils;
 import software.coley.recaf.util.io.ByteSource;
 import software.coley.recaf.util.io.ByteSources;
+import software.coley.recaf.util.io.ZipCreationUtils;
 import software.coley.recaf.workspace.model.BasicWorkspace;
 import software.coley.recaf.workspace.model.Workspace;
 import software.coley.recaf.workspace.model.bundle.BasicFileBundle;
@@ -675,6 +675,71 @@ class WorkspaceTreeNodeTest {
 	}
 
 	@Test
+	void longPackageNamesDoNotRetainQuadraticPrefixData() {
+		// A package with the maximum number of allowed segments, where each is long enough that the cumulative
+		// prefixes of every level would add up to megabytes if each directory node retained its full prefix.
+		WorkspaceExplorerConfig config = new WorkspaceExplorerConfig();
+		String segment = "a".repeat(600);
+		String hostilePackage = String.join("/", Collections.nCopies(config.getMaxTreeDirectoryDepth(), segment));
+		JvmClassInfo cls = createEmptyClass(hostilePackage + "/Hostile");
+		Workspace workspace = fromBundle(fromClasses(cls));
+		WorkspaceRootTreeNode root = new WorkspaceRootTreeNode(config, PathNodes.workspacePath(workspace));
+		root.build();
+
+		// The directory values should have been cut to the length limit, with the marker of the truncation.
+		List<String> directories = new ArrayList<>();
+		collectDirectoryValues(root, directories);
+		assertFalse(directories.isEmpty(), "Class was not added to the tree");
+		int maxLength = config.getMaxTreeDirectoryLength() + "...".length();
+		long totalChars = 0;
+		for (String directory : directories) {
+			assertTrue(directory.length() <= maxLength, "Directory value exceeds length limit: " + directory.length());
+			totalChars += directory.length();
+		}
+
+		// Each level may hold its full prefix, but no prefix can exceed the limit.
+		assertTrue(totalChars <= (long) directories.size() * maxLength);
+		assertTrue(directories.stream().anyMatch(d -> d.endsWith("...")), "Truncation marker missing");
+	}
+
+	@Test
+	void packageNamesBeyondDepthLimitAreTruncated() {
+		// One segment more than the maximum allowed. With the default limits this is also one character over
+		// the length limit, and both cuts must agree on the result.
+		WorkspaceExplorerConfig config = new WorkspaceExplorerConfig();
+		int maxDepth = config.getMaxTreeDirectoryDepth();
+		String packageName = String.join("/", Collections.nCopies(maxDepth + 1, "a"));
+		Workspace workspace = fromBundle(fromClasses(createEmptyClass(packageName + "/Foo")));
+		WorkspaceRootTreeNode root = new WorkspaceRootTreeNode(config, PathNodes.workspacePath(workspace));
+		root.build();
+
+		// The original package name we built from, which is beyond the depth limit, should not be present in the tree.
+		List<String> directories = new ArrayList<>();
+		collectDirectoryValues(root, directories);
+		assertFalse(directories.contains(packageName), "Package beyond depth limit was kept in full");
+
+		// Instead, the deepest directory we allow should be present, with a truncation marker.
+		String expected = String.join("/", Collections.nCopies(maxDepth, "a")) + "...";
+		assertTrue(directories.contains(expected), "Package beyond depth limit was not truncated");
+	}
+
+	@Test
+	void packageNamesWithinLimitsAreNotModified() {
+		WorkspaceExplorerConfig config = new WorkspaceExplorerConfig();
+		String packageName = String.join("/", Collections.nCopies(config.getMaxTreeDirectoryDepth(), "a"));
+		assertTrue(packageName.length() < config.getMaxTreeDirectoryLength());
+		Workspace workspace = fromBundle(fromClasses(createEmptyClass(packageName + "/Foo")));
+		WorkspaceRootTreeNode root = new WorkspaceRootTreeNode(config, PathNodes.workspacePath(workspace));
+		root.build();
+
+		// Same test as above, but within the limits, so the original package name should be present in the tree and not truncated.
+		List<String> directories = new ArrayList<>();
+		collectDirectoryValues(root, directories);
+		assertTrue(directories.contains(packageName), "Package at depth limit was altered");
+		assertTrue(directories.stream().noneMatch(d -> d.endsWith("...")), "Package at depth limit was truncated");
+	}
+
+	@Test
 	void zeroWidthDir() {
 		WorkspaceTreeNode root = new WorkspaceTreeNode(p5);
 		root.getOrCreateNodeByPath(z1);
@@ -841,6 +906,15 @@ class WorkspaceTreeNodeTest {
 		fileBundle.put(new StubFileInfo(fileName));
 		return new WorkspaceResourceBuilder(new BasicJvmClassBundle(), fileBundle).build();
 	}
+
+	private static void collectDirectoryValues(@Nonnull WorkspaceTreeNode node, @Nonnull List<String> directories) {
+		if (node.getValue() instanceof DirectoryPathNode directoryPath)
+			directories.add(directoryPath.getValue());
+		for (TreeItem<PathNode<?>> child : node.getSourceChildren())
+			if (child instanceof WorkspaceTreeNode childNode)
+				collectDirectoryValues(childNode, directories);
+	}
+
 
 	/**
 	 * A resource that throws an exception if its equality or hash code is checked.

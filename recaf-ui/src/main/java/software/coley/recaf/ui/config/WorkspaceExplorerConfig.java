@@ -20,6 +20,7 @@ import software.coley.recaf.ui.pane.WorkspaceExplorerPane;
 public class WorkspaceExplorerConfig extends BasicConfigContainer {
 	private final ObservableObject<DragDropOption> dragDropAction = new ObservableObject<>(DragDropOption.CREATE_NEW_WORKSPACE);
 	private final ObservableInteger maxTreeDirectoryDepth = new ObservableInteger(100);
+	private final ObservableInteger maxTreeDirectoryLength = new ObservableInteger(200);
 
 	@Inject
 	public WorkspaceExplorerConfig() {
@@ -27,6 +28,7 @@ public class WorkspaceExplorerConfig extends BasicConfigContainer {
 		// Add values
 		addValue(new BasicConfigValue<>("drag-drop-action", DragDropOption.class, dragDropAction));
 		addValue(new BasicConfigValue<>("max-tree-dir-depth", int.class, maxTreeDirectoryDepth));
+		addValue(new BasicConfigValue<>("max-tree-dir-length", int.class, maxTreeDirectoryLength));
 	}
 
 	/**
@@ -48,6 +50,13 @@ public class WorkspaceExplorerConfig extends BasicConfigContainer {
 	 */
 	public int getMaxTreeDirectoryDepth() {
 		return Math.max(1, maxTreeDirectoryDepth.getValue());
+	}
+
+	/**
+	 * @return Number of characters in a directory path to allow before truncating it in the {@link WorkspaceTree}.
+	 */
+	public int getMaxTreeDirectoryLength() {
+		return Math.max(1, maxTreeDirectoryLength.getValue());
 	}
 
 	public enum DragDropOption {

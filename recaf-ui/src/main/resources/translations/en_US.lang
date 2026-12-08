@@ -1378,6 +1378,7 @@ service.ui.window-scale-config.scale=Scale
 service.ui.workspace-explorer-config=Workspace explorer
 service.ui.workspace-explorer-config.drag-drop-action=Drag & drop behavior
 service.ui.workspace-explorer-config.max-tree-dir-depth=Max tree depth
+service.ui.workspace-explorer-config.max-tree-dir-length=Max tree directory path length
 service.ui.language-config=Language
 service.ui.language-config.current=Current language
 
