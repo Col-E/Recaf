@@ -10,7 +10,12 @@ import software.coley.recaf.path.DirectoryPathNode;
 import software.coley.recaf.path.PathNode;
 import software.coley.recaf.util.StringUtil;
 
+import java.util.Collection;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 
 /**
  * Tree item subtype for more convenience tree building operations.
@@ -36,27 +41,54 @@ public class WorkspaceTreeNode extends FilterableTreeItem<PathNode<?>> implement
 	 *
 	 * @return {@code true} when removal is a success.
 	 * {@code false} if nothing was removed.
+	 *
+	 * @see #removeNodesByPaths(Collection)
 	 */
 	public synchronized boolean removeNodeByPath(@Nonnull PathNode<?> path) {
-		// Get node by path from the root.
-		WorkspaceTreeNode nodeByPath = getRoot().getNodeByPath(path);
+		return removeNodesByPaths(List.of(path)) > 0;
+	}
 
-		// Get that node's parent, remove the child.
-		if (nodeByPath != null) {
-			WorkspaceTreeNode parentNode = nodeByPath.getSourceParentNode();
-			if (parentNode != null) {
-				boolean removed = parentNode.removeSourceChild(nodeByPath);
-				while (parentNode.isSourceLeaf() && parentNode.getSourceParentNode() != null) {
-					WorkspaceTreeNode parentOfParent = parentNode.getSourceParentNode();
-					parentOfParent.removeSourceChild(parentNode);
-					parentNode = parentOfParent;
-				}
-				return removed;
+	/**
+	 * Removes tree nodes from the tree by their {@link PathNode} equality.
+	 * Parents left without any children are removed as well.
+	 *
+	 * @param paths
+	 * 		Paths to remove from the tree.
+	 *
+	 * @return Number of nodes removed for the given paths.
+	 * Parents removed for being empty are not counted.
+	 */
+	public synchronized int removeNodesByPaths(@Nonnull Collection<? extends PathNode<?>> paths) {
+		// Get the nodes by path from the root, ignoring the root itself since it has no parent to be removed from.
+		WorkspaceTreeNode root = getRoot();
+		Set<WorkspaceTreeNode> doomed = identitySet();
+		for (PathNode<?> path : paths) {
+			WorkspaceTreeNode node = root.getNodeByPath(path);
+			if (node != null && node.getSourceParentNode() != null)
+				doomed.add(node);
+		}
+		int removed = doomed.size();
+
+		// Remove one level of the tree at a time, so each parent updates its children in a single operation
+		// rather than once per child. Parents emptied by this are the next level to remove.
+		while (!doomed.isEmpty()) {
+			Map<WorkspaceTreeNode, Set<WorkspaceTreeNode>> childrenByParent = new IdentityHashMap<>();
+			for (WorkspaceTreeNode node : doomed) {
+				// Already detached when an ancestor was removed in the same operation.
+				WorkspaceTreeNode parent = node.getSourceParentNode();
+				if (parent != null)
+					childrenByParent.computeIfAbsent(parent, p -> identitySet()).add(node);
+			}
+
+			doomed = identitySet();
+			for (Map.Entry<WorkspaceTreeNode, Set<WorkspaceTreeNode>> entry : childrenByParent.entrySet()) {
+				WorkspaceTreeNode parent = entry.getKey();
+				parent.removeSourceChildren(entry.getValue());
+				if (parent.isSourceLeaf() && parent.getSourceParentNode() != null)
+					doomed.add(parent);
 			}
 		}
-
-		// No known node by path.
-		return false;
+		return removed;
 	}
 
 	/**
@@ -78,45 +110,17 @@ public class WorkspaceTreeNode extends FilterableTreeItem<PathNode<?>> implement
 
 	/**
 	 * Searches for a {@link WorkspaceTreeNode} item in the tree model, matching the given path.
+	 * The search is done from the root of the tree, regardless of which node it is called on.
 	 *
 	 * @param path
 	 * 		Path associated with node to look for in tree.
 	 *
-	 * @return Node containing the path in the tree.
+	 * @return Node containing the path in the tree, or {@code null} if there is no such node.
 	 */
 	@Nullable
 	public synchronized WorkspaceTreeNode getNodeByPath(@Nonnull PathNode<?> path) {
-		// Base case, we are that path.
-		PathNode<?> value = getValue();
-		if (path.equals(value))
-			return this;
-
-		// Check all children for a match, regardless of the current filter.
-		for (TreeItem<PathNode<?>> child : getSourceChildren()) {
-			PathNode<?> childPath = child.getValue();
-			if (child instanceof WorkspaceTreeNode childNode && (path.isDescendantOf(childPath) || hasPathAncestor(path, childPath)))
-				return childNode.getNodeByPath(path);
-		}
-
-		return null;
-	}
-
-	/**
-	 * @param path
-	 * 		Path to check.
-	 * @param candidate
-	 * 		Candidate ancestor path.
-	 *
-	 * @return {@code true} when the candidate is an ancestor of the path.
-	 */
-	private static boolean hasPathAncestor(@Nonnull PathNode<?> path, @Nonnull PathNode<?> candidate) {
-		PathNode<?> ancestor = path.getParent();
-		while (ancestor != null) {
-			if (ancestor.equals(candidate))
-				return true;
-			ancestor = ancestor.getParent();
-		}
-		return false;
+		WorkspaceTreeNode node = locate(getRoot(), path, false);
+		return node != null && path.equals(node.getValue()) ? node : null;
 	}
 
 	/**
@@ -206,13 +210,35 @@ public class WorkspaceTreeNode extends FilterableTreeItem<PathNode<?>> implement
 	 */
 	@Nonnull
 	public static WorkspaceTreeNode getOrInsertIntoTree(@Nonnull WorkspaceTreeNode node, @Nonnull PathNode<?> path) {
+		WorkspaceTreeNode result = locate(node, path, true);
+		assert result != null : "Insertion must always yield a node";
+		return result;
+	}
+
+	/**
+	 * Walks the tree model along the given path, using the sorted order of each node's children.
+	 *
+	 * @param node
+	 * 		Tree node to start from.
+	 * @param path
+	 * 		Path to find, relative to the given node.
+	 * @param create
+	 * 		Flag to insert nodes for the parts of the path that are missing.
+	 *
+	 * @return Node containing the path, or {@code null} if not {@code create} and no such node exists.
+	 */
+	@Nullable
+	private static WorkspaceTreeNode locate(@Nonnull WorkspaceTreeNode node, @Nonnull PathNode<?> path, boolean create) {
 		// Edge case handling for directory nodes.
 		if (path instanceof DirectoryPathNode directoryPath) {
 			// If we have parent links in our path, insert those first.
 			// We should generate up to whatever context our parent is.
 			BundlePathNode parent = directoryPath.getParent();
-			if (parent != null)
-				node = getOrInsertIntoTree(node, parent);
+			if (parent != null) {
+				node = locate(node, parent, create);
+				if (node == null)
+					return null;
+			}
 
 			// Work off of the first node that does NOT contain a directory value.
 			// This should result in the node pointing to a bundle.
@@ -242,6 +268,8 @@ public class WorkspaceTreeNode extends FilterableTreeItem<PathNode<?>> implement
 				int index = binaryUnboxingSearch(children, localPathNode);
 				if (index >= 0)
 					childNode = children.get(index);
+				else if (!create)
+					return null;
 				else {
 					childNode = new WorkspaceTreeNode(localPathNode);
 					node.addPreSortedChild(childNode, -(index + 1));
@@ -256,9 +284,11 @@ public class WorkspaceTreeNode extends FilterableTreeItem<PathNode<?>> implement
 		// If we have parent links in our path, insert those first.
 		// We should generate up to whatever context our parent is.
 		PathNode<?> parent = path.getParent();
-		if (parent != null)
-			node = getOrInsertIntoTree(node, parent);
-		else if (path.typeIdMatch(node.getValue())) {
+		if (parent != null) {
+			node = locate(node, parent, create);
+			if (node == null)
+				return null;
+		} else if (path.typeIdMatch(node.getValue())) {
 			// We are the root link in the path. This check ensures that as the root type we do not
 			// insert a new tree-node of the same value, to the children list of the root tree node.
 			return node;
@@ -266,11 +296,12 @@ public class WorkspaceTreeNode extends FilterableTreeItem<PathNode<?>> implement
 
 		// Check if already inserted.
 		ObservableList<WorkspaceTreeNode> children = Unchecked.cast(node.getSourceChildren());
-		WorkspaceTreeNode inserted;//= new WorkspaceTreeNode(path);
 		int index = binaryUnboxingSearch(children, path);
 		if (index >= 0)
 			return children.get(index);
-		inserted = new WorkspaceTreeNode(path);
+		if (!create)
+			return null;
+		WorkspaceTreeNode inserted = new WorkspaceTreeNode(path);
 
 		// Not already inserted, create a new node and insert it.
 		node.addPreSortedChild(inserted, -(index + 1));
@@ -299,5 +330,10 @@ public class WorkspaceTreeNode extends FilterableTreeItem<PathNode<?>> implement
 				return middle;
 		}
 		return -(first + 1);
+	}
+
+	@Nonnull
+	private static Set<WorkspaceTreeNode> identitySet() {
+		return Collections.newSetFromMap(new IdentityHashMap<>());
 	}
 }

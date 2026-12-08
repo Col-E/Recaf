@@ -54,6 +54,7 @@ import software.coley.recaf.workspace.model.resource.WorkspaceResource;
 import software.coley.recaf.workspace.model.resource.WorkspaceResourceBuilder;
 
 import java.io.IOException;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -63,6 +64,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Random;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Stream;
@@ -737,6 +739,137 @@ class WorkspaceTreeNodeTest {
 		collectDirectoryValues(root, directories);
 		assertTrue(directories.contains(packageName), "Package at depth limit was altered");
 		assertTrue(directories.stream().noneMatch(d -> d.endsWith("...")), "Package at depth limit was truncated");
+	}
+
+	@Test
+	void removeNodesByPathsPrunesOnlyEmptiedParents() {
+		WorkspaceTreeNode root = new WorkspaceTreeNode(p5);
+		ClassPathNode a1 = p3c.child("a").child(new StubClassInfo("a/One"));
+		ClassPathNode a2 = p3c.child("a").child(new StubClassInfo("a/Two"));
+		ClassPathNode b1 = p3c.child("b").child(new StubClassInfo("b/One"));
+		ClassPathNode c1 = p3c.child("c").child(new StubClassInfo("c/One"));
+		for (ClassPathNode path : List.of(a1, a2, b1, c1))
+			root.getOrCreateNodeByPath(path);
+
+		// Removing everything in two of the three packages should remove those packages, but not the third.
+		assertEquals(3, root.removeNodesByPaths(List.of(a1, a2, b1)));
+		assertNull(root.getNodeByPath(a1));
+		assertNull(root.getNodeByPath(a2));
+		assertNull(root.getNodeByPath(b1));
+		assertNull(root.getNodeByPath(p3c.child("a")), "Emptied package was not removed");
+		assertNull(root.getNodeByPath(p3c.child("b")), "Emptied package was not removed");
+		assertNotNull(root.getNodeByPath(c1), "Unrelated class was removed");
+		assertNotNull(root.getNodeByPath(p3c), "Bundle with remaining content was removed");
+
+		// Removing the last class should leave nothing but the root.
+		assertEquals(1, root.removeNodesByPaths(List.of(c1)));
+		assertNull(root.getNodeByPath(p3c), "Emptied bundle was not removed");
+		assertTrue(root.getSourceChildren().isEmpty());
+	}
+
+	@Test
+	void removeNodesByPathsHandlesMissingAndNestedPaths() {
+		WorkspaceTreeNode root = new WorkspaceTreeNode(p5);
+		ClassPathNode present = p3c.child("a").child(new StubClassInfo("a/Present"));
+		ClassPathNode missing = p3c.child("a").child(new StubClassInfo("a/Missing"));
+		root.getOrCreateNodeByPath(present);
+
+		// Paths with no node are ignored, and the root cannot be removed from itself.
+		assertEquals(0, root.removeNodesByPaths(List.of(missing, p5)));
+		assertNotNull(root.getNodeByPath(present));
+
+		// A directory and something inside of it can be removed together, in any order.
+		DirectoryPathNode dir = p3c.child("a");
+		assertEquals(2, root.removeNodesByPaths(List.of(present, dir)));
+		assertNull(root.getNodeByPath(present));
+		assertNull(root.getNodeByPath(dir));
+	}
+
+	@Test
+	void liveUpdatesScaleWithLargePackages() {
+		// Many classes in a single package, as seen in some obfuscated inputs.
+		int count = 30_000;
+		WorkspaceTreeNode root = new WorkspaceTreeNode(p5);
+		DirectoryPathNode dir = p3c.child("pkg");
+		List<ClassPathNode> paths = new ArrayList<>(count);
+		for (int i = 0; i < count; i++)
+			paths.add(dir.child(new StubClassInfo("pkg/C" + i)));
+		for (ClassPathNode path : paths)
+			root.getOrCreateNodeByPath(path);
+
+		// The tree should be able to find all of the nodes, and then remove them all, in a reasonable time.
+		Collections.shuffle(paths, new Random(1));
+		assertTimeoutPreemptively(Duration.ofSeconds(8), () -> {
+			for (ClassPathNode path : paths)
+				assertNotNull(root.getNodeByPath(path));
+		});
+		assertTimeoutPreemptively(Duration.ofSeconds(8), () -> assertEquals(count, root.removeNodesByPaths(paths)));
+		assertTrue(root.getSourceChildren().isEmpty());
+	}
+
+	@Test
+	void batchedChangesOnlyApplyTheLastChangeToEachItem() {
+		WorkspaceRootTreeNode root = new WorkspaceRootTreeNode(new WorkspaceExplorerConfig(), p5);
+		StubClassInfo addedThenRemoved = new StubClassInfo("pkg/AddedThenRemoved");
+		StubClassInfo removedThenAdded = new StubClassInfo("pkg/RemovedThenAdded");
+		StubClassInfo removedThenAddedLatest = new StubClassInfo("pkg/RemovedThenAdded");
+		ClassPathNode removedThenAddedPath = p3c.child("pkg").child(removedThenAdded);
+		root.getOrCreateNodeByPath(removedThenAddedPath);
+
+		// The item added then removed should not be in the tree, nothing was ever really added.
+		// The item removed then added should be in the tree, as the latest info.
+		WorkspaceRootTreeNode.UpdateBatch batch = root.batch();
+		batch.put(primaryResource, primaryJvmBundle, addedThenRemoved);
+		batch.remove(primaryResource, primaryJvmBundle, addedThenRemoved);
+		batch.remove(primaryResource, primaryJvmBundle, removedThenAdded);
+		batch.put(primaryResource, primaryJvmBundle, removedThenAddedLatest);
+		batch.flush();
+
+		assertNull(root.getNodeByPath(p3c.child("pkg").child(addedThenRemoved)), "Item removed in the same batch was added");
+		WorkspaceTreeNode node = root.getNodeByPath(removedThenAddedPath);
+		assertNotNull(node, "Item added after removal in the same batch was removed");
+		assertSame(removedThenAddedLatest, ((ClassPathNode) node.getValue()).getValue(), "Node does not hold latest info");
+	}
+
+	@Test
+	void batchedUpdateKeepsExistingNodeAndRenameKeepsSharedPackage() {
+		WorkspaceRootTreeNode root = new WorkspaceRootTreeNode(new WorkspaceExplorerConfig(), p5);
+		StubClassInfo oldClass = new StubClassInfo("pkg/Old");
+		StubClassInfo updatedOldClass = new StubClassInfo("pkg/Old");
+		StubClassInfo renamedClass = new StubClassInfo("pkg/New");
+		ClassPathNode oldPath = p3c.child("pkg").child(oldClass);
+		WorkspaceTreeNode oldNode = root.getOrCreateNodeByPath(oldPath);
+		WorkspaceTreeNode packageNode = oldNode.getSourceParentNode();
+
+		// An update replaces the info but keeps the node, so things like selection and cell state are preserved.
+		WorkspaceRootTreeNode.UpdateBatch batch = root.batch();
+		batch.put(primaryResource, primaryJvmBundle, updatedOldClass);
+		batch.flush();
+		assertSame(oldNode, root.getNodeByPath(oldPath), "Updated item got a new node");
+		assertSame(updatedOldClass, ((ClassPathNode) oldNode.getValue()).getValue(), "Updated item still holds old info");
+
+		// A rename adds the new class and removes the old one, in the same package. The package should not be
+		// removed for a moment in between, since that discards its expansion state.
+		batch.put(primaryResource, primaryJvmBundle, renamedClass);
+		batch.remove(primaryResource, primaryJvmBundle, updatedOldClass);
+		batch.flush();
+		assertNull(root.getNodeByPath(oldPath));
+		WorkspaceTreeNode renamedNode = root.getNodeByPath(p3c.child("pkg").child(renamedClass));
+		assertNotNull(renamedNode);
+		assertSame(packageNode, renamedNode.getSourceParentNode(), "Package node was replaced");
+	}
+
+	@Test
+	void batchedChangesToOtherWorkspacesAreIgnored() {
+		WorkspaceRootTreeNode root = new WorkspaceRootTreeNode(new WorkspaceExplorerConfig(), p5);
+		WorkspaceResource otherResource = new WorkspaceResourceBuilder().build();
+		StubClassInfo cls = new StubClassInfo("pkg/Foo");
+
+		WorkspaceRootTreeNode.UpdateBatch batch = root.batch();
+		batch.put(otherResource, primaryJvmBundle, cls);
+		batch.flush();
+
+		assertTrue(root.getSourceChildren().isEmpty(), "Item from a resource outside the workspace was added");
 	}
 
 	@Test

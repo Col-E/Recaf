@@ -19,6 +19,7 @@ import java.lang.reflect.Field;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Predicate;
 
 /**
@@ -218,12 +219,32 @@ public class FilterableTreeItem<T> extends TreeItem<T> {
 	 *
 	 * @return {@code true} when child removed.
 	 * {@code false} when there was no item removed.
+	 *
+	 * @see #removeSourceChildren(Set) Bulk removal.
 	 */
 	public boolean removeSourceChild(@Nonnull TreeItem<T> child) {
 		synchronized (sourceChildren) {
 			if (child instanceof FilterableTreeItem<?> filterableItem)
 				filterableItem.sourceParent.set(null);
 			return sourceChildren.remove(child);
+		}
+	}
+
+	/**
+	 * Remove multiple unfiltered children from this item in a single operation.
+	 *
+	 * @param children
+	 * 		Child items to remove.
+	 * 		Must be a set, since it is used for lookups.
+	 *
+	 * @return {@code true} when any child was removed.
+	 */
+	public boolean removeSourceChildren(@Nonnull Set<? extends TreeItem<T>> children) {
+		synchronized (sourceChildren) {
+			for (TreeItem<T> child : children)
+				if (child instanceof FilterableTreeItem<?> filterableItem)
+					filterableItem.sourceParent.set(null);
+			return sourceChildren.removeAll(children);
 		}
 	}
 

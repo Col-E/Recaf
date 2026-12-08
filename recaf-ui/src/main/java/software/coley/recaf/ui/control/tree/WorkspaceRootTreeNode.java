@@ -2,10 +2,13 @@ package software.coley.recaf.ui.control.tree;
 
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
+import org.slf4j.Logger;
 import software.coley.collections.Unchecked;
+import software.coley.recaf.analytics.logging.Logging;
 import software.coley.recaf.info.AndroidClassInfo;
 import software.coley.recaf.info.ClassInfo;
 import software.coley.recaf.info.FileInfo;
+import software.coley.recaf.info.Info;
 import software.coley.recaf.info.JvmClassInfo;
 import software.coley.recaf.info.Named;
 import software.coley.recaf.path.BundlePathNode;
@@ -13,6 +16,7 @@ import software.coley.recaf.path.ClassPathNode;
 import software.coley.recaf.path.DirectoryPathNode;
 import software.coley.recaf.path.EmbeddedResourceContainerPathNode;
 import software.coley.recaf.path.FilePathNode;
+import software.coley.recaf.path.PathNode;
 import software.coley.recaf.path.ResourcePathNode;
 import software.coley.recaf.path.WorkspacePathNode;
 import software.coley.recaf.ui.config.WorkspaceExplorerConfig;
@@ -21,6 +25,7 @@ import software.coley.recaf.util.StringUtil;
 import software.coley.recaf.workspace.model.Workspace;
 import software.coley.recaf.workspace.model.WorkspaceModificationListener;
 import software.coley.recaf.workspace.model.bundle.AndroidClassBundle;
+import software.coley.recaf.workspace.model.bundle.Bundle;
 import software.coley.recaf.workspace.model.bundle.ClassBundle;
 import software.coley.recaf.workspace.model.bundle.FileBundle;
 import software.coley.recaf.workspace.model.bundle.JvmClassBundle;
@@ -33,8 +38,14 @@ import software.coley.recaf.workspace.model.resource.WorkspaceResource;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * Workspace tree item subtype representing the root of the tree.
@@ -46,6 +57,7 @@ import java.util.Map;
  * @author Matt Coley
  */
 public class WorkspaceRootTreeNode extends WorkspaceTreeNode {
+	private static final Logger logger = Logging.get(WorkspaceRootTreeNode.class);
 	private final WorkspaceExplorerConfig explorerConfig;
 	private final WorkspacePathNode rootPath;
 	private final Workspace workspace;
@@ -556,7 +568,111 @@ public class WorkspaceRootTreeNode extends WorkspaceTreeNode {
 				sortTree(childNode);
 	}
 
+	/**
+	 * @return New batching manager for changes to apply to the tree.
+	 */
+	@Nonnull
+	protected UpdateBatch batch() {
+		return new UpdateBatch();
+	}
+
+	/**
+	 * Batch of changes to apply to the tree.
+	 */
+	protected final class UpdateBatch {
+		// Key: Bundle + Info-Name
+		// - Mitigates slow hashCode/equals of certain PathNode implementations.
+		private final Map<Bundle<?>, Map<String, Change>> changes = new IdentityHashMap<>();
+
+		private UpdateBatch() {}
+
+		/**
+		 * @param resource
+		 * 		Resource containing the bundle.
+		 * @param bundle
+		 * 		Bundle containing the item.
+		 * @param info
+		 * 		Item that was added or updated.
+		 */
+		public void put(@Nonnull WorkspaceResource resource, @Nonnull Bundle<?> bundle, @Nonnull Info info) {
+			record(new Change(resource, bundle, info, false));
+		}
+
+		/**
+		 * @param resource
+		 * 		Resource containing the bundle.
+		 * @param bundle
+		 * 		Bundle that contained the item.
+		 * @param info
+		 * 		Item that was removed.
+		 */
+		public void remove(@Nonnull WorkspaceResource resource, @Nonnull Bundle<?> bundle, @Nonnull Info info) {
+			record(new Change(resource, bundle, info, true));
+		}
+
+		/**
+		 * Applies all recorded changes to the tree.
+		 */
+		public void flush() {
+			try {
+				// Add before removing so directories that are still in use keep their nodes,
+				// and with them their expansion state.
+				List<PathNode<?>> removals = new ArrayList<>();
+				for (Map<String, Change> bundleChanges : changes.values()) {
+					for (Change change : bundleChanges.values()) {
+						PathNode<?> path = pathOf(change);
+						if (path == null)
+							continue;
+						if (change.remove())
+							removals.add(path);
+						else
+							getOrCreateNodeByPath(path).setValue(path);
+					}
+				}
+				removeNodesByPaths(removals);
+			} finally {
+				changes.clear();
+			}
+		}
+
+		/**
+		 * Records a change to be applied later.
+		 *
+		 * @param change
+		 * 		Change to record.
+		 */
+		private void record(@Nonnull Change change) {
+			changes.computeIfAbsent(change.bundle(), b -> new LinkedHashMap<>()).put(change.info().getName(), change);
+		}
+
+		/**
+		 * @param change
+		 * 		Change to get path for.
+		 *
+		 * @return Path to the changed item, or {@code null} if it is not in the workspace of this tree.
+		 */
+		@Nullable
+		private PathNode<?> pathOf(@Nonnull Change change) {
+			ResourcePathNode resourcePath = getTargetResourcePath(change.resource());
+			if (resourcePath == null)
+				return null;
+			BundlePathNode bundlePath = resourcePath.child(change.bundle());
+			return switch (change.info()) {
+				case ClassInfo cls -> bundlePath.child(interceptDirectoryName(cls.getPackageName())).child(cls);
+				case FileInfo file -> bundlePath.child(interceptDirectoryName(file.getDirectoryName())).child(file);
+				default -> throw new IllegalStateException("Unsupported info type: " + change.info().getClass());
+			};
+		}
+
+		private record Change(@Nonnull WorkspaceResource resource,
+		                      @Nonnull Bundle<?> bundle,
+		                      @Nonnull Info info,
+		                      boolean remove) {}
+	}
+
 	private class ListenerHost implements WorkspaceModificationListener, ResourceJvmClassListener, ResourceAndroidClassListener, ResourceFileListener {
+		private final Queue<Consumer<UpdateBatch>> pendingUpdates = new ConcurrentLinkedQueue<>();
+		private final AtomicBoolean drainScheduled = new AtomicBoolean();
 
 		@Override
 		public void onAddLibrary(@Nonnull Workspace workspace, @Nonnull WorkspaceResource library) {
@@ -564,8 +680,12 @@ public class WorkspaceRootTreeNode extends WorkspaceTreeNode {
 				// When we add a new library resource we should subscribe to any changes to it.
 				library.addListener(this);
 
-				// Add contents to the tree on the FX thread.
-				FxThreadUtil.run(() -> visitResource(library));
+				// Add contents to the tree.
+				// Prior changes are applied first since they may be for items in the new library.
+				enqueue(batch -> {
+					batch.flush();
+					visitResource(library);
+				});
 			}
 		}
 
@@ -575,118 +695,90 @@ public class WorkspaceRootTreeNode extends WorkspaceTreeNode {
 				// Clean up listeners on the removed library resource.
 				library.removeListener(this);
 
-				// Add contents to the tree on the FX thread.
-				FxThreadUtil.run(() -> removeNodeByPath(rootPath.child(library)));
+				// Remove contents from the tree.
+				enqueue(batch -> {
+					batch.flush();
+					removeNodeByPath(rootPath.child(library));
+				});
 			}
 		}
 
 		@Override
 		public void onNewClass(@Nonnull WorkspaceResource resource, @Nonnull JvmClassBundle bundle, @Nonnull JvmClassInfo cls) {
-			newClass(resource, bundle, cls);
+			enqueue(batch -> batch.put(resource, bundle, cls));
 		}
 
 		@Override
 		public void onUpdateClass(@Nonnull WorkspaceResource resource, @Nonnull JvmClassBundle bundle, @Nonnull JvmClassInfo oldCls, @Nonnull JvmClassInfo newCls) {
-			updateClass(resource, bundle, oldCls, newCls);
+			enqueue(batch -> batch.put(resource, bundle, newCls));
 		}
 
 		@Override
 		public void onRemoveClass(@Nonnull WorkspaceResource resource, @Nonnull JvmClassBundle bundle, @Nonnull JvmClassInfo cls) {
-			removeClass(resource, bundle, cls);
+			enqueue(batch -> batch.remove(resource, bundle, cls));
 		}
 
 		@Override
 		public void onNewClass(@Nonnull WorkspaceResource resource, @Nonnull AndroidClassBundle bundle, @Nonnull AndroidClassInfo cls) {
-			newClass(resource, bundle, cls);
+			enqueue(batch -> batch.put(resource, bundle, cls));
 		}
 
 		@Override
 		public void onUpdateClass(@Nonnull WorkspaceResource resource, @Nonnull AndroidClassBundle bundle, @Nonnull AndroidClassInfo oldCls, @Nonnull AndroidClassInfo newCls) {
-			updateClass(resource, bundle, oldCls, newCls);
+			enqueue(batch -> batch.put(resource, bundle, newCls));
 		}
 
 		@Override
 		public void onRemoveClass(@Nonnull WorkspaceResource resource, @Nonnull AndroidClassBundle bundle, @Nonnull AndroidClassInfo cls) {
-			removeClass(resource, bundle, cls);
+			enqueue(batch -> batch.remove(resource, bundle, cls));
 		}
 
 		@Override
 		public void onNewFile(@Nonnull WorkspaceResource resource, @Nonnull FileBundle bundle, @Nonnull FileInfo file) {
-			FxThreadUtil.run(() -> {
-				ResourcePathNode resourcePath = getTargetResourcePath(resource);
-				if (resourcePath != null)
-					getOrCreateNodeByPath(resourcePath
-							.child(bundle)
-							.child(interceptDirectoryName(file.getDirectoryName()))
-							.child(file));
-			});
+			enqueue(batch -> batch.put(resource, bundle, file));
 		}
 
 		@Override
 		public void onUpdateFile(@Nonnull WorkspaceResource resource, @Nonnull FileBundle bundle, @Nonnull FileInfo oldFile, @Nonnull FileInfo newFile) {
-			FxThreadUtil.run(() -> {
-				ResourcePathNode resourcePath = getTargetResourcePath(resource);
-				if (resourcePath != null) {
-					WorkspaceTreeNode node = getOrCreateNodeByPath(resourcePath
-							.child(bundle)
-							.child(interceptDirectoryName(oldFile.getDirectoryName()))
-							.child(oldFile));
-					node.setValue(resourcePath
-							.child(bundle)
-							.child(interceptDirectoryName(newFile.getDirectoryName()))
-							.child(newFile));
-				}
-			});
+			enqueue(batch -> batch.put(resource, bundle, newFile));
 		}
 
 		@Override
 		public void onRemoveFile(@Nonnull WorkspaceResource resource, @Nonnull FileBundle bundle, @Nonnull FileInfo file) {
-			FxThreadUtil.run(() -> {
-				ResourcePathNode resourcePath = getTargetResourcePath(resource);
-				if (resourcePath != null)
-					removeNodeByPath(resourcePath
-							.child(bundle)
-							.child(interceptDirectoryName(file.getDirectoryName()))
-							.child(file));
-			});
+			enqueue(batch -> batch.remove(resource, bundle, file));
 		}
 
-		private void newClass(@Nonnull WorkspaceResource resource, @Nonnull ClassBundle<?> bundle, @Nonnull ClassInfo cls) {
-			FxThreadUtil.run(() -> {
-				ResourcePathNode resourcePath = getTargetResourcePath(resource);
-				if (resourcePath != null)
-					getOrCreateNodeByPath(resourcePath
-							.child(bundle)
-							.child(interceptDirectoryName(cls.getPackageName()))
-							.child(cls));
-			});
+		/**
+		 * Queues a change to be applied to the tree.
+		 *
+		 * @param change
+		 * 		Change to apply.
+		 */
+		private void enqueue(@Nonnull Consumer<UpdateBatch> change) {
+			pendingUpdates.add(change);
+
+			if (drainScheduled.compareAndSet(false, true))
+				FxThreadUtil.run(this::drain);
 		}
 
-		private void updateClass(@Nonnull WorkspaceResource resource, @Nonnull ClassBundle<?> bundle, @Nonnull ClassInfo oldCls, @Nonnull ClassInfo newCls) {
-			FxThreadUtil.run(() -> {
-				ResourcePathNode resourcePath = getTargetResourcePath(resource);
-				if (resourcePath != null) {
-					WorkspaceTreeNode node = getOrCreateNodeByPath(resourcePath
-							.child(bundle)
-							.child(interceptDirectoryName(oldCls.getPackageName()))
-							.child(oldCls));
-					node.setValue(resourcePath
-							.child(bundle)
-							.child(interceptDirectoryName(newCls.getPackageName()))
-							.child(newCls));
+		/**
+		 * Applies all queued changes to the tree.
+		 */
+		private void drain() {
+			// Reset first so changes queued from here on schedule another drain, rather than being missed.
+			drainScheduled.set(false);
+
+			// Apply all queued changes in a single batch.
+			UpdateBatch batch = batch();
+			Consumer<UpdateBatch> change;
+			while ((change = pendingUpdates.poll()) != null) {
+				try {
+					change.accept(batch);
+				} catch (Throwable t) {
+					logger.error("Failed to queue workspace tree update", t);
 				}
-			});
-		}
-
-		private void removeClass(@Nonnull WorkspaceResource resource, @Nonnull ClassBundle<?> bundle, @Nonnull ClassInfo cls) {
-			FxThreadUtil.run(() -> {
-				ResourcePathNode resourcePath = getTargetResourcePath(resource);
-				if (resourcePath != null)
-					removeNodeByPath(resourcePath
-							.child(bundle)
-							.child(interceptDirectoryName(cls.getPackageName()))
-							.child(cls));
-			});
+			}
+			batch.flush();
 		}
 	}
 }
