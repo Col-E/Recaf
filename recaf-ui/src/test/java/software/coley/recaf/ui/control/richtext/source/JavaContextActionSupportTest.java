@@ -26,6 +26,9 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.objectweb.asm.Opcodes.*;
@@ -200,6 +203,51 @@ class JavaContextActionSupportTest extends TestBase {
 		assertEquals(2.5D, JavaContextActionSupport.findSearchableLiteralValue(unit, source.indexOf("2.5")));
 	}
 
+	@Test
+	void findsInnermostClassAtPosition() {
+		String source = """
+				public class Outer {
+				    int outerField;
+				    void run() {
+				        Runnable anon = new Runnable() {
+				            public void run() { int anonBody = 1; }
+				        };
+				    }
+				    static class Nested {
+				        int nestedField;
+				        class Deep {
+				            int deepField;
+				        }
+				        int afterDeep;
+				    }
+				    int afterNested;
+				}
+				""";
+		AstService astService = recaf.get(AstService.class);
+		CompilationUnitModel unit;
+		synchronized (astService.getSharedJavaParser()) {
+			unit = astService.getSharedJavaParser().parse(source);
+		}
+		List<ClassModel> classes = unit.getRecursiveChildrenOfType(ClassModel.class);
+
+		// Nested and anonymous classes are enclosed by the outer class, so the innermost one must win over it.
+		assertEquals("Outer", innermostName(classes, source.indexOf("outerField")));
+		assertEquals("Outer", innermostName(classes, source.indexOf("Runnable anon")));
+		assertEquals("", innermostName(classes, source.indexOf("anonBody")));
+		assertEquals("Nested", innermostName(classes, source.indexOf("nestedField")));
+		assertEquals("Deep", innermostName(classes, source.indexOf("deepField")));
+		assertEquals("Nested", innermostName(classes, source.indexOf("afterDeep")));
+		assertEquals("Outer", innermostName(classes, source.indexOf("afterNested")));
+
+		// The result must not depend on the order of the list.
+		List<ClassModel> reversed = new ArrayList<>(classes);
+		Collections.reverse(reversed);
+		assertEquals("Deep", innermostName(reversed, source.indexOf("deepField")));
+
+		// Positions outside any class have no enclosing class.
+		assertNull(JavaContextActionSupport.findInnermostClass(classes, source.length() + 10));
+	}
+
 	private ClassMemberPathNode resolveLambdaPath(String source, Class<?> runtimeClass,
 	                                              String className, String lambdaBody) throws IOException {
 		return resolveLambdaPath(source, TestClassUtils.fromRuntimeClass(runtimeClass), className, lambdaBody);
@@ -227,6 +275,12 @@ class JavaContextActionSupportTest extends TestBase {
 		ClassMemberPathNode lambdaPath = JavaContextActionSupport.getEnclosingLambdaPath(resolver, classModel, source.indexOf(lambdaBody), classPath);
 		assertNotNull(lambdaPath, "Failed to resolve lambda path for body: " + lambdaBody);
 		return lambdaPath;
+	}
+
+	private static String innermostName(List<ClassModel> classes, int pos) {
+		ClassModel model = JavaContextActionSupport.findInnermostClass(classes, pos);
+		assertNotNull(model, "No class at position " + pos);
+		return model.getName();
 	}
 
 	private static String readSrc(Class<?> clazz) {
