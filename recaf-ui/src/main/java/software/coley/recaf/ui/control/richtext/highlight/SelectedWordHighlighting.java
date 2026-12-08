@@ -13,7 +13,6 @@ import org.fxmisc.richtext.model.PlainTextChange;
 import org.fxmisc.richtext.model.StyleSpan;
 import org.fxmisc.richtext.model.StyleSpans;
 import org.fxmisc.richtext.model.StyleSpansBuilder;
-import org.reactfx.Change;
 import org.reactfx.EventStream;
 import org.slf4j.Logger;
 import software.coley.recaf.analytics.logging.Logging;
@@ -26,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
@@ -39,6 +39,7 @@ public class SelectedWordHighlighting implements EditorComponent {
 	private static final Logger logger = Logging.get(SelectedWordHighlighting.class);
 	private static final String MATCH_STYLE_CLASS = "selected-word-match";
 	private static final String OVERSIZED_SELECTION_PLACEHOLDER = " "; // Any whitespace char works as a placeholder
+	private static final long NO_SCAN = -1;
 
 	public static final int DEFAULT_MAX_MATCHES = 1_000;
 	public static final int DEFAULT_MAX_MATCHES_PER_LINE = 50;
@@ -54,8 +55,6 @@ public class SelectedWordHighlighting implements EditorComponent {
 	private List<IntRange> styledRanges = Collections.emptyList();
 	private Editor editor;
 	private CodeArea codeArea;
-	private EventStream<Change<Integer>> caretPosEventStream;
-	private Consumer<Change<Integer>> caretPosObserver;
 	private EventStream<PlainTextChange> textChangeRangeEventStream;
 	private Consumer<PlainTextChange> textChangeRangeObserver;
 	private EventStream<PlainTextChange> textChangeEventStream;
@@ -64,6 +63,9 @@ public class SelectedWordHighlighting implements EditorComponent {
 	private EventHandler<MouseEvent> mousePressedHandler;
 	private EventHandler<MouseEvent> mouseReleasedHandler;
 	private boolean mouseSelectionInProgress;
+	private long textGeneration;
+	private long scannedGeneration = NO_SCAN;
+	private String scannedWord;
 
 	/**
 	 * New highlighter with default match limits.
@@ -163,17 +165,13 @@ public class SelectedWordHighlighting implements EditorComponent {
 		codeArea = editor.getCodeArea();
 
 		// Register listeners to update highlights when the caret position or selection changes.
-		caretPosObserver = change -> {
-			if (!editor.isTyping() && codeArea.getSelection().getLength() == 0)
-				refreshSelectedWordHighlights();
-		};
-		caretPosEventStream = editor.getCaretPosEventStream();
-		caretPosEventStream.addObserver(caretPosObserver);
+		// The caret is part of the selection, so this also fires for every caret move.
 		selectionListener = (ob, old, cur) -> {
 			if (!editor.isTyping())
 				refreshSelectedWordHighlights();
 		};
 		codeArea.selectionProperty().addListener(selectionListener);
+
 		// Restyling while RichTextFX is processing a mouse selection can reset the drag anchor.
 		mousePressedHandler = event -> {
 			if (event.getButton() == MouseButton.PRIMARY)
@@ -195,11 +193,9 @@ public class SelectedWordHighlighting implements EditorComponent {
 				.successionEnds(Duration.ofMillis(Editor.MEDIUM_DELAY_MS));
 		textChangeEventStream.addObserver(textChangeObserver);
 
-		// Do an initial refresh to highlight any pre-existing selected word.
-		if (editor.getTextLength() > maxTextLength)
-			updateMatches("", null, 0);
-		else
-			updateMatches(editor.getText(), getCurrentSelectedText(), codeArea.getCaretPosition());
+		// Do an initial scan to highlight any pre-existing selected word.
+		matchRanges = scanEditorMatches(getEditorWord());
+		styledRanges = matchRanges;
 	}
 
 	@Override
@@ -214,8 +210,6 @@ public class SelectedWordHighlighting implements EditorComponent {
 		restyleSelectedWordHighlights(styledRanges);
 
 		// Unregister listeners.
-		if (caretPosEventStream != null && caretPosObserver != null)
-			caretPosEventStream.removeObserver(caretPosObserver);
 		if (textChangeRangeEventStream != null && textChangeRangeObserver != null)
 			textChangeRangeEventStream.removeObserver(textChangeRangeObserver);
 		if (textChangeEventStream != null && textChangeObserver != null)
@@ -226,8 +220,6 @@ public class SelectedWordHighlighting implements EditorComponent {
 			codeArea.removeEventFilter(MouseEvent.MOUSE_PRESSED, mousePressedHandler);
 		if (codeArea != null && mouseReleasedHandler != null)
 			codeArea.removeEventHandler(MouseEvent.MOUSE_RELEASED, mouseReleasedHandler);
-		caretPosEventStream = null;
-		caretPosObserver = null;
 		textChangeRangeEventStream = null;
 		textChangeRangeObserver = null;
 		textChangeEventStream = null;
@@ -236,6 +228,8 @@ public class SelectedWordHighlighting implements EditorComponent {
 		mousePressedHandler = null;
 		mouseReleasedHandler = null;
 		mouseSelectionInProgress = false;
+		scannedGeneration = NO_SCAN;
+		scannedWord = null;
 
 		// Clear out references to the editor.
 		codeArea = null;
@@ -268,7 +262,18 @@ public class SelectedWordHighlighting implements EditorComponent {
 	 */
 	@Nonnull
 	public List<IntRange> refreshAndGetAffectedRanges(@Nonnull String text, @Nullable String selectedText, int caret) {
-		List<IntRange> updatedRanges = findMatchRanges(text, selectedText, caret);
+		scannedGeneration = NO_SCAN;
+		return applyMatchRanges(findMatchRanges(text, selectedText, caret));
+	}
+
+	/**
+	 * @param updatedRanges
+	 * 		New match ranges.
+	 *
+	 * @return Ranges that either had or now have selected-word match styling.
+	 */
+	@Nonnull
+	private List<IntRange> applyMatchRanges(@Nonnull List<IntRange> updatedRanges) {
 		if (matchRanges.equals(updatedRanges) && styledRanges.equals(updatedRanges))
 			return Collections.emptyList();
 
@@ -313,6 +318,7 @@ public class SelectedWordHighlighting implements EditorComponent {
 	 * 		Current caret position.
 	 */
 	public void updateMatches(@Nonnull String text, @Nullable String selectedText, int caret) {
+		scannedGeneration = NO_SCAN;
 		matchRanges = findMatchRanges(text, selectedText, caret);
 		styledRanges = matchRanges;
 	}
@@ -422,14 +428,7 @@ public class SelectedWordHighlighting implements EditorComponent {
 	private void refreshSelectedWordHighlights() {
 		if (editor == null || codeArea == null || editor.isTyping() || mouseSelectionInProgress)
 			return;
-
-		List<IntRange> affectedRanges;
-		if (editor.getTextLength() > maxTextLength) {
-			affectedRanges = refreshAndGetAffectedRanges("", null, 0);
-		} else {
-			affectedRanges = refreshAndGetAffectedRanges(editor.getText(), getCurrentSelectedText(), codeArea.getCaretPosition());
-		}
-		restyleSelectedWordHighlights(affectedRanges);
+		rescanSelectedWord();
 	}
 
 	/**
@@ -438,18 +437,49 @@ public class SelectedWordHighlighting implements EditorComponent {
 	private void updateSelectedWordHighlights() {
 		if (editor == null || codeArea == null || mouseSelectionInProgress)
 			return;
+		rescanSelectedWord();
+	}
 
-		List<IntRange> previousStyledRanges = styledRanges;
-		List<IntRange> updatedRanges;
-		if (editor.getTextLength() > maxTextLength) {
-			updatedRanges = Collections.emptyList();
-		} else {
-			updatedRanges = findMatchRanges(editor.getText(), getCurrentSelectedText(), codeArea.getCaretPosition());
-		}
-		List<IntRange> affectedRanges = mergeRanges(previousStyledRanges, updatedRanges);
-		matchRanges = updatedRanges;
-		styledRanges = updatedRanges;
-		restyleSelectedWordHighlights(affectedRanges);
+	/**
+	 * Restyles the editor when the selected word differs from the one last scanned, or the text has changed since.
+	 */
+	private void rescanSelectedWord() {
+		String word = getEditorWord();
+		if (scannedGeneration == textGeneration && Objects.equals(word, scannedWord))
+			return;
+
+		restyleSelectedWordHighlights(applyMatchRanges(scanEditorMatches(word)));
+	}
+
+	/**
+	 * @param word
+	 * 		Word to find, or {@code null} for none.
+	 *
+	 * @return Ranges of the word in the editor text.
+	 */
+	@Nonnull
+	private List<IntRange> scanEditorMatches(@Nullable String word) {
+		scannedGeneration = textGeneration;
+		scannedWord = word;
+		if (word == null || editor.getTextLength() > maxTextLength)
+			return Collections.emptyList();
+		return findWordMatchRanges(editor.getText(), word);
+	}
+
+	/**
+	 * @return The selected word, or the word at the caret when nothing is selected.
+	 */
+	@Nullable
+	private String getEditorWord() {
+		String selectedText = getCurrentSelectedText();
+		if (!selectedText.isEmpty())
+			return getSelectionWord(selectedText);
+
+		// A word longer than the max is rejected, so a window that is a little wider than that is enough to find it.
+		int caret = codeArea.getCaretPosition();
+		int start = Math.max(0, caret - maxWordLength - 1);
+		int end = Math.min(codeArea.getLength(), caret + maxWordLength + 1);
+		return getCaretWord(codeArea.getText(start, end), caret - start);
 	}
 
 	/**
@@ -460,6 +490,7 @@ public class SelectedWordHighlighting implements EditorComponent {
 	 */
 	@VisibleForTesting
 	void onTextChange(@Nonnull PlainTextChange change) {
+		textGeneration++;
 		matchRanges = mapRangesThroughTextChange(matchRanges, change);
 		styledRanges = withTextChangeRange(styledRanges, change);
 	}
@@ -488,17 +519,24 @@ public class SelectedWordHighlighting implements EditorComponent {
 
 	@Nullable
 	private String getSelectedWord(@Nonnull String text, @Nullable String selectedText, int caret) {
-		if (selectedText != null && selectedText.length() > maxWordLength)
-			return null;
-
-		if (isSelectedWord(selectedText))
-			return selectedText;
 		if (selectedText != null && !selectedText.isEmpty())
-			return null;
+			return getSelectionWord(selectedText);
+		return getCaretWord(text, caret);
+	}
 
+	@Nullable
+	private String getSelectionWord(@Nonnull String selectedText) {
+		if (selectedText.length() > maxWordLength || !isSelectedWord(selectedText))
+			return null;
+		return selectedText;
+	}
+
+	@Nullable
+	private String getCaretWord(@Nonnull String text, int caret) {
 		if (text.isEmpty())
 			return null;
 
+		// The caret may be at the end of a word, so also check the character before it.
 		int seed = -1;
 		if (caret < text.length() && isWordChar(text.charAt(caret))) {
 			seed = caret;
@@ -527,17 +565,15 @@ public class SelectedWordHighlighting implements EditorComponent {
 
 	@Nonnull
 	private List<IntRange> findMatchRanges(@Nonnull String text, @Nullable String selectedText, int caret) {
-		return findWordMatchRanges(text, selectedText, caret);
+		return findWordMatchRanges(text, getSelectedWord(text, selectedText, caret));
 	}
 
 	@Nonnull
-	private List<IntRange> findWordMatchRanges(@Nonnull String text, @Nullable String selectedText, int caret) {
+	private List<IntRange> findWordMatchRanges(@Nonnull String text, @Nullable String selectedWord) {
 		// Skip if there's too much text, and highlighting would be slow.
 		if (text.length() > maxTextLength)
 			return Collections.emptyList();
 
-		// Find word at current caret position.
-		String selectedWord = getSelectedWord(text, selectedText, caret);
 		if (selectedWord == null || text.isEmpty() || selectionBlacklist.test(selectedWord))
 			return Collections.emptyList();
 
