@@ -1,9 +1,11 @@
 package software.coley.recaf.ui.control.richtext.problem;
 
 import jakarta.annotation.Nonnull;
+import javafx.event.EventHandler;
 import javafx.scene.Cursor;
 import javafx.scene.Node;
 import javafx.scene.control.Tooltip;
+import javafx.scene.input.MouseEvent;
 import javafx.scene.paint.Color;
 import javafx.scene.shape.Rectangle;
 import org.kordamp.ikonli.carbonicons.CarbonIcons;
@@ -19,7 +21,7 @@ import software.coley.recaf.ui.control.richtext.linegraphics.LineGraphicFactory;
  * @author Matt Coley
  * @see ProblemTracking
  */
-public class ProblemGutterGraphicFactory extends AbstractLineGraphicFactory  {
+public class ProblemGutterGraphicFactory extends AbstractLineGraphicFactory {
 	private Editor editor;
 
 	/**
@@ -50,17 +52,7 @@ public class ProblemGutterGraphicFactory extends AbstractLineGraphicFactory  {
 		int line = paragraph + 1;
 		Problem problem = problemTracking.getFirstItemOnLine(line);
 		if (problem != null) {
-			ProblemLevel level = problem.level();
-			Color levelColor = switch (level) {
-				case ERROR -> Color.RED;
-				case WARN -> Color.YELLOW;
-				default -> Color.TURQUOISE;
-			};
-			Node graphic = switch (level) {
-				case ERROR -> new FontIconView(CarbonIcons.ERROR, levelColor);
-				case WARN -> new FontIconView(CarbonIcons.WARNING_ALT, levelColor);
-				default -> new FontIconView(CarbonIcons.INFORMATION, levelColor);
-			};
+			Color levelColor = levelColor(problem.level());
 
 			// Workaround: When launching Recaf with some specific window scale values
 			// a rounding error causes the shape to infinitely expand.
@@ -71,17 +63,49 @@ public class ProblemGutterGraphicFactory extends AbstractLineGraphicFactory  {
 			shape.setCursor(Cursor.HAND);
 			shape.setFill(levelColor);
 			shape.setOpacity(0.33);
-
-			Tooltip tooltip = new Tooltip(formatTooltipMessage(problem));
-			tooltip.getStyleClass().add("mono-text");
-			tooltip.setGraphic(graphic);
-			switch (level) {
-				case ERROR -> tooltip.getStyleClass().add("error-text");
-				case WARN -> tooltip.getStyleClass().add("warn-text");
-			}
-			Tooltip.install(shape, tooltip);
+			installLazyTooltip(shape, problem);
 			container.addTopLayer(shape);
 		}
+	}
+
+	private static void installLazyTooltip(@Nonnull Node node, @Nonnull Problem problem) {
+		// We don't want to make the tooltip until the user hovers over the node.
+		// Saves allocations, especially when there are situations where we redraw often.
+		node.addEventHandler(MouseEvent.MOUSE_ENTERED, new EventHandler<>() {
+			@Override
+			public void handle(MouseEvent event) {
+				node.removeEventHandler(MouseEvent.MOUSE_ENTERED, this);
+				Tooltip.install(node, createTooltip(problem));
+			}
+		});
+	}
+
+	@Nonnull
+	private static Tooltip createTooltip(@Nonnull Problem problem) {
+		ProblemLevel level = problem.level();
+		Color levelColor = levelColor(level);
+		Node graphic = switch (level) {
+			case ERROR -> new FontIconView(CarbonIcons.ERROR, levelColor);
+			case WARN -> new FontIconView(CarbonIcons.WARNING_ALT, levelColor);
+			default -> new FontIconView(CarbonIcons.INFORMATION, levelColor);
+		};
+		Tooltip tooltip = new Tooltip(formatTooltipMessage(problem));
+		tooltip.getStyleClass().add("mono-text");
+		tooltip.setGraphic(graphic);
+		switch (level) {
+			case ERROR -> tooltip.getStyleClass().add("error-text");
+			case WARN -> tooltip.getStyleClass().add("warn-text");
+		}
+		return tooltip;
+	}
+
+	@Nonnull
+	private static Color levelColor(@Nonnull ProblemLevel level) {
+		return switch (level) {
+			case ERROR -> Color.RED;
+			case WARN -> Color.YELLOW;
+			default -> Color.TURQUOISE;
+		};
 	}
 
 	@Nonnull
