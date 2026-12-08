@@ -57,6 +57,7 @@ import software.coley.recaf.path.PathNodes;
 import software.coley.recaf.services.Service;
 import software.coley.recaf.services.analysis.entry.EntryAnalysisService;
 import software.coley.recaf.services.search.similarity.PackagePurpose;
+import software.coley.recaf.util.ExperimentalApi;
 import software.coley.recaf.util.Handles;
 import software.coley.recaf.util.Tarjan;
 import software.coley.recaf.util.Types;
@@ -85,6 +86,7 @@ import java.util.TreeMap;
  *
  * @author Matt Coley
  */
+@ExperimentalApi
 @ApplicationScoped
 public class AreaAnalysisService implements Service {
 	public static final String SERVICE_ID = "area-analysis";
