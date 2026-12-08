@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.benmanes.versions) apply false
     alias(libs.plugins.coverage.report.aggregator)
     alias(libs.plugins.checker.processor) apply false
+    alias(libs.plugins.license.report) apply false
 }
 
 allprojects {

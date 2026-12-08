@@ -1,7 +1,11 @@
+import com.github.jk1.license.render.ReportRenderer
+import com.github.jengelman.gradle.plugins.shadow.transformers.IncludeResourceTransformer
+
 plugins {
     id 'application'
     alias(libs.plugins.javafx)
     alias(libs.plugins.shadow)
+    id 'com.github.jk1.dependency-license-report'
 }
 
 def javaFxVersion = '23.0.2'
@@ -42,6 +46,21 @@ jar {
     }
 }
 
+apply from: '../gradle/dependency-report.gradle'
+
+licenseReport {
+    configurations = ['runtimeClasspath']
+    excludeOwnGroup = false
+    excludes = ['software.coley:recaf-core']
+    excludeGroups = javaFxIncludeInDist ? [] : ['org.openjfx']
+    filters = [new com.github.jk1.license.filter.LicenseBundleNormalizer()]
+    renderers = [renderDependencyMarkdown as ReportRenderer]
+}
+
+tasks.named('generateLicenseReport') {
+    inputs.file('../gradle/dependency-report.gradle')
+}
+
 shadowJar {
     exclude "META-INF/maven/**"
     exclude "META-INF/rewrite/**"
@@ -49,6 +68,25 @@ shadowJar {
     exclude "META-INF/plugins/*"
     exclude "META-INF/native-image/*"
     exclude "META-INF/*.properties"
+
+    // We don't want to include the pre-existing license files from dependencies.
+    // We will generate a table of the licenses in the jar instead to keep things organized.
+    exclude "META-INF/LICENSE*"
+    exclude "META-INF/NOTICE*"
+    exclude "META-INF/DEPENDENCIES*"
+    exclude "LICENSE*"
+    exclude "NOTICE*"
+    exclude "license/**"
+
+    // Added by transformer rather than 'from' since the exclusions above would also apply to it.
+    transform(IncludeResourceTransformer) {
+        resource = 'META-INF/LICENSE.txt'
+        file = rootProject.file('LICENSE')
+    }
+    from(tasks.named('generateLicenseReport')) {
+        include 'dependencies.md'
+        into 'META-INF'
+    }
 
     dependencies {
         exclude(dependency(javaFxIncludeInDist ? 'invalid:invalid:invalid' : 'org.openjfx:.*:.*'))

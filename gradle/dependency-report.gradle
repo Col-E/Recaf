@@ -1,0 +1,93 @@
+import java.security.MessageDigest
+
+// Renders the bundled third-party dependencies and their licenses into 'dependencies.md'.
+// Used as a 'ReportRenderer' of the 'com.github.jk1.dependency-license-report' plugin.
+//
+// Licenses are taken from the license files shipped inside each dependency's jar, and from the license listed in the
+// dependency's pom. License texts that are identical across dependencies are only written once.
+//
+// Some dependencies declare no license at all, so we have to state them ourselves (keyed by group prefix).
+def undeclaredLicenses = [
+    'com.github.cademtz:JavaPeParser'   : ['MIT License', 'https://opensource.org/licenses/MIT'],
+    'com.github.jumanji144.dex:'        : ['MIT License', 'https://opensource.org/licenses/MIT'],
+    'com.github.Col-E:binary-resources' : ['Apache License, Version 2.0', 'https://www.apache.org/licenses/LICENSE-2.0'],
+    'com.twelvemonkeys.'                : ['BSD 3-Clause License', 'https://opensource.org/licenses/BSD-3-Clause'],
+]
+
+ext.renderDependencyMarkdown = { data ->
+    def outputDir = new File(data.project.licenseReport.absoluteOutputDir)
+    def id = { m -> "${m.group}:${m.name}:${m.version}".toString() }
+    def sha256 = { String text ->
+        MessageDigest.getInstance('SHA-256').digest(text.getBytes('UTF-8')).encodeHex().toString()
+    }
+
+    def modules = data.allDependencies.unique { id(it) }.sort { id(it).toLowerCase() }
+
+    // Distinct license texts, keyed by hash, in order of first appearance.
+    def texts = new LinkedHashMap<String, Map>()
+    def textHashesByModule = [:]
+    modules.each { module ->
+        def hashes = new LinkedHashSet<String>()
+        module.licenseFiles.each { licenseFileData ->
+            licenseFileData.fileDetails.each { details ->
+                def file = new File(outputDir, details.file)
+                if (!file.isFile()) return
+                def text = file.getText('UTF-8').trim()
+                if (text.isEmpty()) return
+                def hash = sha256(text)
+                texts.computeIfAbsent(hash) { [text: text, users: new LinkedHashSet<String>()] }
+                texts[hash].users.add(id(module))
+                hashes.add(hash)
+            }
+        }
+        textHashesByModule[id(module)] = hashes
+    }
+    def textNumbers = [:]
+    texts.keySet().eachWithIndex { hash, i -> textNumbers[hash] = i + 1 }
+
+    def out = new StringBuilder()
+    out << "# Third-party dependencies\n\n"
+    out << "Recaf bundles the libraries listed below. The license texts are at the end of this file.\n\n"
+    modules.each { module ->
+        out << "## ${module.name} ${module.version}\n\n"
+        out << "- Artifact: `${id(module)}`\n"
+
+        def pom = module.poms.find { it.projectUrl }
+        def url = pom ? pom.projectUrl : module.manifests.find { it.url }?.url
+        if (url) out << "- Project: <${url}>\n"
+
+        // Licenses declared in the pom, falling back to the manifest and then the license files.
+        def licenses = new LinkedHashMap<String, String>()
+        module.poms.each { p -> p.licenses.each { licenses.putIfAbsent(it.name, it.url) } }
+        if (licenses.isEmpty())
+            module.manifests.each { if (it.license) licenses.putIfAbsent(it.license, null) }
+        if (licenses.isEmpty())
+            module.licenseFiles.each { lf -> lf.fileDetails.each { if (it.license) licenses.putIfAbsent(it.license, it.licenseUrl) } }
+        if (licenses.isEmpty()) {
+            def override = undeclaredLicenses.find { prefix, _ -> id(module).startsWith(prefix) }
+            if (override) licenses.put(override.value[0], override.value[1])
+        }
+        if (licenses.isEmpty())
+            out << "- License: *not declared*\n"
+        licenses.each { name, licenseUrl ->
+            out << "- License: " << (licenseUrl ? "[${name}](${licenseUrl})" : name) << "\n"
+        }
+
+        def refs = textHashesByModule[id(module)].collect { "[${textNumbers[it]}](#license-text-${textNumbers[it]})" }
+        if (!refs.isEmpty())
+            out << "- License text: ${refs.join(', ')}\n"
+        out << "\n"
+    }
+
+    if (!texts.isEmpty()) {
+        out << "# License texts\n\n"
+        texts.each { hash, entry ->
+            out << "## License text ${textNumbers[hash]}\n\n"
+            out << "Used by: ${entry.users.collect { "`${it}`" }.join(', ')}\n\n"
+            out << "```text\n${entry.text}\n```\n\n"
+        }
+    }
+
+    outputDir.mkdirs()
+    new File(outputDir, 'dependencies.md').setText(out.toString(), 'UTF-8')
+}
