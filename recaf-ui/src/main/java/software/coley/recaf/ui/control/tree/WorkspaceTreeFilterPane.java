@@ -28,9 +28,9 @@ import java.util.function.Predicate;
  */
 public class WorkspaceTreeFilterPane extends BorderPane {
 	/** Style class name for the filter pane. */
-	public static final String PANE_STYLE_CLASS = "workspace-filter-pane";
+	public static final String PANE_STYLE_CLASS = "filter-pane";
 	/** Style class name for the filter text field. */
-	public static final String TEXT_STYLE_CLASS = "workspace-filter-text";
+	public static final String TEXT_STYLE_CLASS = "filter-text";
 
 	private final ObjectProperty<Predicate<TreeItem<PathNode<?>>>> currentPredicate = new SimpleObjectProperty<>();
 	private final SimpleBooleanProperty caseSensitivity = new SimpleBooleanProperty(false);

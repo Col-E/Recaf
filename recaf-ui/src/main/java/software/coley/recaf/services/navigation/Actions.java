@@ -659,6 +659,7 @@ public class Actions implements Service {
 		DockContainerLeaf container = docPanePath != null ? docPanePath.leafContainer() : dockingManager.getPrimaryDockingContainer();
 		CommentListPane content = commentListPaneProvider.get();
 		Dockable dockable = dockingManager.newTranslatableDockable("comments.title", CarbonIcons.CHAT, content);
+		dockable.setDragGroupMask(DockingManager.GROUP_ANYWHERE);
 		dockable.addCloseListener((_, _) -> commentListPaneProvider.destroy(content));
 		dockable.setContextMenuFactory(d -> {
 			ContextMenu menu = new ContextMenu();

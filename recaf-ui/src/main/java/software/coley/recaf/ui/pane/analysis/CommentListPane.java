@@ -1,5 +1,6 @@
 package software.coley.recaf.ui.pane.analysis;
 
+import atlantafx.base.controls.CustomTextField;
 import atlantafx.base.theme.Styles;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
@@ -11,7 +12,6 @@ import javafx.scene.Cursor;
 import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
-import javafx.scene.control.TextField;
 import javafx.scene.layout.*;
 import org.slf4j.Logger;
 import software.coley.recaf.analytics.logging.Logging;
@@ -25,6 +25,7 @@ import software.coley.recaf.services.comment.*;
 import software.coley.recaf.services.navigation.Actions;
 import software.coley.recaf.services.navigation.Navigable;
 import software.coley.recaf.services.workspace.WorkspaceManager;
+import software.coley.recaf.ui.control.tree.WorkspaceTreeFilterPane;
 import software.coley.recaf.util.FxThreadUtil;
 import software.coley.recaf.util.Lang;
 
@@ -224,6 +225,7 @@ public class CommentListPane extends BorderPane implements Navigable, Documentat
 			Node graphic = cellConfigurationService.graphicOf(classPath);
 			classPreview.setCursor(Cursor.HAND);
 			classPreview.setText(cellConfigurationService.textOf(classPath));
+			classPreview.setMinWidth(Region.USE_PREF_SIZE);
 			classPreview.setGraphic(graphic);
 			classPreview.setOnMousePressed(e -> {
 				try {
@@ -238,8 +240,13 @@ public class CommentListPane extends BorderPane implements Navigable, Documentat
 			// Create labels for all class members + their comments.
 			GridPane body = new GridPane();
 			body.setHgap(10);
-			body.setVgap(10);
-			body.setPadding(new Insets(10));
+			body.setVgap(2);
+			body.setPadding(new Insets(5));
+			ColumnConstraints nameColumn = new ColumnConstraints();
+			nameColumn.setMinWidth(Region.USE_PREF_SIZE);
+			ColumnConstraints commentColumn = new ColumnConstraints();
+			commentColumn.setHgrow(Priority.ALWAYS);
+			body.getColumnConstraints().addAll(nameColumn, commentColumn);
 			ClassInfo classInfo = classPath.getValue();
 			for (FieldMember field : classInfo.getFields()) {
 				String comment = comments.getFieldComment(field);
@@ -261,6 +268,7 @@ public class CommentListPane extends BorderPane implements Navigable, Documentat
 			memberPreview.setCursor(Cursor.HAND);
 			memberPreview.setGraphic(cellConfigurationService.graphicOf(path));
 			memberPreview.setText(cellConfigurationService.textOf(path));
+			memberPreview.setMinWidth(Region.USE_PREF_SIZE);
 			memberPreview.setOnMousePressed(e -> {
 				try {
 					ClassPathNode classPath = Objects.requireNonNull(path.getParent());
@@ -272,6 +280,7 @@ public class CommentListPane extends BorderPane implements Navigable, Documentat
 
 			// Label for the actual comment.
 			Label commentPreview = new Label(filterComment(comment));
+			commentPreview.setMaxWidth(Double.MAX_VALUE);
 			commentPreview.getStyleClass().add(Styles.TEXT_SUBTLE);
 
 			// Layout in the grid.
@@ -338,16 +347,13 @@ public class CommentListPane extends BorderPane implements Navigable, Documentat
 		 * @param comment
 		 * 		Input comment.
 		 *
-		 * @return Filtered comment with no newlines, length limited.
+		 * @return Filtered comment with no newlines.
 		 */
 		@Nonnull
 		private String filterComment(@Nullable String comment) {
 			if (comment == null)
 				return "";
-			comment = comment.replace('\n', ' ');
-			if (comment.length() > 60)
-				comment = comment.substring(0, 60) + "...";
-			return comment;
+			return comment.replace('\n', ' ');
 		}
 
 		/**
@@ -387,20 +393,14 @@ public class CommentListPane extends BorderPane implements Navigable, Documentat
 	/**
 	 * Basic search pane.
 	 */
-	private static class CommentSearchPane extends HBox {
-		private final TextField searchText = new TextField();
+	private static class CommentSearchPane extends BorderPane {
+		private final CustomTextField searchText = new CustomTextField();
 
 		public CommentSearchPane() {
 			searchText.promptTextProperty().bind(Lang.getBinding("comments.search.prompt"));
-			HBox.setHgrow(searchText, Priority.ALWAYS);
-			setStyle("""
-					-fx-background-color: -color-bg-default;
-					-fx-border-color: -color-border-default;
-					-fx-border-width: 1 0 0 0;
-					""");
-			setPadding(new Insets(10));
-			setSpacing(10);
-			getChildren().add(searchText);
+			setCenter(searchText);
+			getStyleClass().add(WorkspaceTreeFilterPane.PANE_STYLE_CLASS);
+			searchText.getStyleClass().add(WorkspaceTreeFilterPane.TEXT_STYLE_CLASS);
 		}
 
 		/**

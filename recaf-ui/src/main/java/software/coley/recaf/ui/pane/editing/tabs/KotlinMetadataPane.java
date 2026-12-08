@@ -94,7 +94,7 @@ public class KotlinMetadataPane extends BorderPane implements Navigable {
 		label.setPadding(new Insets(8));
 		label.setWrapText(true);
 		BorderPane labelWrapper = new BorderPane(label);
-		labelWrapper.getStyleClass().add("workspace-filter-pane"); // Style used for top-border separator
+		labelWrapper.getStyleClass().add("filter-pane"); // Style used for top-border separator
 		setCenter(tree);
 		setBottom(labelWrapper);
 	}
