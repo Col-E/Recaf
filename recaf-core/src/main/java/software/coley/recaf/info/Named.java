@@ -42,6 +42,12 @@ public interface Named {
 	 */
 	@SuppressWarnings("StringEquality")
 	Comparator<String> STRING_PATH_COMPARATOR = (a, b) -> {
+		// Siblings in a tree share their directory, so the ordering is decided by the names after it.
+		// Checking for this up front avoids copying and re-scanning the shared directory for every comparison.
+		int lastSlashA = a.lastIndexOf('/');
+		if (lastSlashA >= 0 && lastSlashA == b.lastIndexOf('/') && a.regionMatches(0, b, 0, lastSlashA))
+			return STRING_COMPARATOR.compare(a.substring(lastSlashA + 1), b.substring(lastSlashA + 1));
+
 		// Get parent directory path for each item.
 		String directoryPathA = StringUtil.cutOffAtLast(a, '/');
 		String directoryPathB = StringUtil.cutOffAtLast(b, '/');
