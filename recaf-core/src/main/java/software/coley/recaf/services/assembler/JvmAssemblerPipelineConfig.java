@@ -22,6 +22,7 @@ public class JvmAssemblerPipelineConfig extends BasicConfigContainer implements 
 	private final ObservableBoolean simulateJvmCalls = new ObservableBoolean(true);
 	private final ObservableBoolean tryRangeComments = new ObservableBoolean(true);
 	private final ObservableBoolean recycleConstPool = new ObservableBoolean(false);
+	private final ObservableBoolean generatePhantoms = new ObservableBoolean(true);
 	private final ObservableObject<JvmVariableMode> variableEmissionMode = new ObservableObject<>(JvmVariableMode.ALWAYS_WRITE);
 
 
@@ -32,6 +33,7 @@ public class JvmAssemblerPipelineConfig extends BasicConfigContainer implements 
 		addValue(new BasicConfigValue<>("simulate-jvm-calls", boolean.class, simulateJvmCalls));
 		addValue(new BasicConfigValue<>("try-range-comments", boolean.class, tryRangeComments));
 		addValue(new BasicConfigValue<>("recycle-const-pool", boolean.class, recycleConstPool));
+		addValue(new BasicConfigValue<>("generate-phantoms", boolean.class, generatePhantoms));
 		addValue(new BasicConfigValue<>("variable-emission-mode", JvmVariableMode.class, variableEmissionMode));
 	}
 
@@ -57,6 +59,14 @@ public class JvmAssemblerPipelineConfig extends BasicConfigContainer implements 
 	 */
 	public boolean isRecycleConstPool() {
 		return recycleConstPool.getValue();
+	}
+
+	/**
+	 * @return {@code true} to generate phantoms for types missing from the workspace when assembling.
+	 */
+	@Nonnull
+	public ObservableBoolean getGeneratePhantoms() {
+		return generatePhantoms;
 	}
 
 	/**

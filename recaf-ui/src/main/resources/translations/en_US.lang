@@ -1069,6 +1069,7 @@ service.assembler.jvm-assembler-config.simulate-jvm-calls=Simulate common JVM ca
 service.assembler.jvm-assembler-config.try-range-comments=Emit try-catch range comments
 service.assembler.jvm-assembler-config.variable-emission-mode=Variable emission mode
 service.assembler.jvm-assembler-config.recycle-const-pool=Recycle constant pool between edits
+service.assembler.jvm-assembler-config.generate-phantoms=Generate missing classes
 service.assembler.flow-lines-config=Control flow lines
 service.assembler.flow-lines-config.connection-mode=Line mode
 service.assembler.flow-lines-config.render-mode=Render mode

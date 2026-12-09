@@ -10,6 +10,7 @@ import software.coley.recaf.path.PathNode;
 import software.coley.recaf.services.Service;
 import software.coley.recaf.services.inheritance.InheritanceGraph;
 import software.coley.recaf.services.inheritance.InheritanceGraphService;
+import software.coley.recaf.services.phantom.PhantomGenerator;
 import software.coley.recaf.services.workspace.WorkspaceCloseListener;
 import software.coley.recaf.services.workspace.WorkspaceManager;
 import software.coley.recaf.services.workspace.WorkspaceOpenListener;
@@ -28,6 +29,7 @@ import java.util.Objects;
 public class AssemblerPipelineManager implements Service {
 	public static final String SERVICE_ID = "assembler-pipeline";
 	private final InheritanceGraphService graphService;
+	private final PhantomGenerator phantomGenerator;
 	private final JvmAssemblerPipelineConfig jvmConfig;
 	private final AndroidAssemblerPipelineConfig androidConfig;
 	private final AssemblerPipelineGeneralConfig config;
@@ -38,10 +40,12 @@ public class AssemblerPipelineManager implements Service {
 	@Inject
 	public AssemblerPipelineManager(@Nonnull WorkspaceManager workspaceManager,
 	                                @Nonnull InheritanceGraphService graphService,
+	                                @Nonnull PhantomGenerator phantomGenerator,
 	                                @Nonnull AssemblerPipelineGeneralConfig config,
 	                                @Nonnull AndroidAssemblerPipelineConfig androidConfig,
 	                                @Nonnull JvmAssemblerPipelineConfig jvmConfig) {
 		this.graphService = graphService;
+		this.phantomGenerator = phantomGenerator;
 		this.config = config;
 		this.jvmConfig = jvmConfig;
 		this.androidConfig = androidConfig;
@@ -88,7 +92,7 @@ public class AssemblerPipelineManager implements Service {
 			return currentJvmPipeline;
 
 		InheritanceGraph graph = graphService.getOrCreateInheritanceGraph(workspace);
-		JvmAssemblerPipeline pipeline = new JvmAssemblerPipeline(workspace, Objects.requireNonNull(graph), config, jvmConfig);
+		JvmAssemblerPipeline pipeline = new JvmAssemblerPipeline(workspace, Objects.requireNonNull(graph), phantomGenerator, config, jvmConfig);
 		if (isOpen)
 			currentJvmPipeline = pipeline;
 		return pipeline;

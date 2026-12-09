@@ -27,9 +27,15 @@ import software.coley.recaf.info.JvmClassInfo;
 import software.coley.recaf.info.builder.JvmClassInfoBuilder;
 import software.coley.recaf.path.ClassPathNode;
 import software.coley.recaf.services.inheritance.InheritanceGraph;
+import software.coley.recaf.services.phantom.GeneratedPhantomWorkspaceResource;
+import software.coley.recaf.services.phantom.PhantomGenerationException;
+import software.coley.recaf.services.phantom.PhantomGenerator;
+import software.coley.recaf.util.JavaVersion;
 import software.coley.recaf.workspace.model.Workspace;
 
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * JVM assembler pipeline implementation.
@@ -40,14 +46,17 @@ public class JvmAssemblerPipeline extends AbstractAssemblerPipeline<JvmClassInfo
 	public static final String SERVICE_ID = "jvm-assembler";
 	private static final Logger logger = Logging.get(JvmAssemblerPipeline.class);
 	private final ASTProcessor processor = new ASTProcessor(JvmTargetContext.INSTANCE);
+	private final PhantomGenerator phantomGenerator;
 	private final Workspace workspace;
 
 	public JvmAssemblerPipeline(@Nonnull Workspace workspace,
 	                            @Nonnull InheritanceGraph inheritanceGraph,
+	                            @Nonnull PhantomGenerator phantomGenerator,
 	                            @Nonnull AssemblerPipelineGeneralConfig generalConfig,
 	                            @Nonnull JvmAssemblerPipelineConfig jvmConfig) {
 		super(generalConfig, jvmConfig, inheritanceGraph);
 		this.workspace = workspace;
+		this.phantomGenerator = phantomGenerator;
 	}
 
 	@Nonnull
@@ -65,9 +74,10 @@ public class JvmAssemblerPipeline extends AbstractAssemblerPipeline<JvmClassInfo
 	@Nonnull
 	@Override
 	protected CompilerOptions<?, JavaClassRepresentation> getCompilerOptions(@Nonnull JvmClassInfo info) {
+		PhantomAwareInheritance inheritance = new PhantomAwareInheritance(workspace, getTypeAwareness(), getInheritanceChecker(), () -> generatePhantoms(info));
 		JvmCompilerOptions options = new JvmCompilerOptions()
-				.withTypeAwareness(getTypeAwareness())
-				.withInheritanceChecker(getInheritanceChecker())
+				.withTypeAwareness(inheritance)
+				.withInheritanceChecker(inheritance)
 				.withVariableTableMode(getConfig().getVariableTableMode())
 				.withReuseOverlayPool(getConfig().isRecycleConstPool());
 		if (pipelineConfig.isValueAnalysisEnabled())
@@ -80,6 +90,29 @@ public class JvmAssemblerPipeline extends AbstractAssemblerPipeline<JvmClassInfo
 				return engine;
 			});
 		return options;
+	}
+
+	/**
+	 * @param info
+	 * 		Class that is being assembled, which the phantoms are derived from.
+	 *
+	 * @return Phantoms for the types the class references that are missing from the workspace.
+	 */
+	@Nonnull
+	private Map<String, JvmClassInfo> generatePhantoms(@Nonnull JvmClassInfo info) {
+		// Phantoms already in the workspace were not enough to resolve the type, so more will not help.
+		if (!getConfig().getGeneratePhantoms().getValue()
+				|| workspace.getSupportingResources().stream().anyMatch(GeneratedPhantomWorkspaceResource.class::isInstance))
+			return Map.of();
+
+		try {
+			int target = Math.max(8, JavaVersion.adaptFromClassFileVersion(info.getVersion()));
+			return new HashMap<>(phantomGenerator.createPhantomsForClasses(workspace, List.of(info), target)
+					.getJvmClassBundle());
+		} catch (PhantomGenerationException ex) {
+			logger.warn("Failed to generate phantoms for assembling '{}'", info.getName(), ex);
+			return Map.of();
+		}
 	}
 
 	@Override
