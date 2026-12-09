@@ -33,12 +33,14 @@ public final class EvaluationModelRegistry {
 	private final List<EvaluatorModel> models;
 
 	public EvaluationModelRegistry(@Nonnull Evaluator evaluator) {
+		ClassLoaderModel classLoaders = new ClassLoaderModel(evaluator);
 		models = List.of(
 				new ThreadModel(evaluator),
 				new CompletableFutureModel(),
 				new TimeModel(),
 				new EnumModel(evaluator),
-				new ClassLiteralModel(evaluator)
+				new ClassLiteralModel(evaluator, classLoaders),
+				classLoaders
 		);
 	}
 

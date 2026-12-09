@@ -8,24 +8,19 @@ import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.InnerClassNode;
 import org.objectweb.asm.tree.MethodInsnNode;
-import software.coley.recaf.info.FileInfo;
 import software.coley.recaf.path.ClassPathNode;
 import software.coley.recaf.util.Types;
 import software.coley.recaf.util.analysis.Nullness;
 import software.coley.recaf.util.analysis.eval.EvaluationContext;
 import software.coley.recaf.util.analysis.eval.EvaluationResult;
 import software.coley.recaf.util.analysis.eval.Evaluator;
-import software.coley.recaf.util.analysis.eval.InstancedObjectValue;
 import software.coley.recaf.util.analysis.value.IntValue;
 import software.coley.recaf.util.analysis.value.ObjectValue;
 import software.coley.recaf.util.analysis.value.ReValue;
 import software.coley.recaf.util.analysis.value.StringValue;
 import software.coley.recaf.util.analysis.value.impl.ArrayValueImpl;
 import software.coley.recaf.util.analysis.value.impl.ClassLiteralValueImpl;
-import software.coley.recaf.workspace.model.resource.RuntimeWorkspaceResource;
-import software.coley.recaf.workspace.model.resource.WorkspaceResource;
 
-import java.io.ByteArrayInputStream;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -53,6 +48,7 @@ public final class ClassLiteralModel implements EvaluatorModel {
 	private static final String EQUALS_DESC = "(Ljava/lang/Object;)Z";
 	private static final String IS_ASSIGNABLE_FROM_DESC = "(Ljava/lang/Class;)Z";
 	private static final String RESOURCE_STREAM_DESC = "(Ljava/lang/String;)Ljava/io/InputStream;";
+	private static final String CLASS_LOADER_DESC = "()Ljava/lang/ClassLoader;";
 	private static final String FOR_NAME_DESC = "(Ljava/lang/String;)Ljava/lang/Class;";
 
 	private static final String GET_NAME = "getName";
@@ -84,22 +80,24 @@ public final class ClassLiteralModel implements EvaluatorModel {
 	private static final String COMPONENT_TYPE = "componentType";
 	private static final String ARRAY_TYPE = "arrayType";
 	private static final String RESOURCE_STREAM = "getResourceAsStream";
+	private static final String GET_CLASS_LOADER = "getClassLoader";
 	private static final String FOR_NAME = "forName";
 
 	private static final Set<String> ARRAY_SUPERTYPES = Set.of(OBJECT, CLONEABLE, SERIALIZABLE);
 	private static final Type CLASS_ARRAY_TYPE = Type.getType("[Ljava/lang/Class;");
 	private static final Type INPUT_STREAM_TYPE = Type.getObjectType("java/io/InputStream");
-	private static final int MAX_RESOURCE_BYTES = 16 * 1024 * 1024;
+	private static final ObjectValue NULL_CLASS_LOADER = ObjectValue.object(Type.getObjectType("java/lang/ClassLoader"), Nullness.NULL);
 
 	private static final int MODIFIER_MASK = 0x7FFF & ~Opcodes.ACC_SUPER;
 	private static final int ACCESS_MODIFIERS = Opcodes.ACC_PUBLIC | Opcodes.ACC_PRIVATE | Opcodes.ACC_PROTECTED;
 
-
 	private final Map<String, ClassNode> runtimeNodes = new HashMap<>();
 	private final Evaluator evaluator;
+	private final ClassLoaderModel classLoaders;
 
-	ClassLiteralModel(@Nonnull Evaluator evaluator) {
+	ClassLiteralModel(@Nonnull Evaluator evaluator, @Nonnull ClassLoaderModel classLoaders) {
 		this.evaluator = evaluator;
+		this.classLoaders = classLoaders;
 	}
 
 	@Override
@@ -155,6 +153,7 @@ public final class ClassLiteralModel implements EvaluatorModel {
 			case EQUALS -> instruction.desc.equals(EQUALS_DESC);
 			case IS_ASSIGNABLE_FROM -> instruction.desc.equals(IS_ASSIGNABLE_FROM_DESC);
 			case RESOURCE_STREAM -> instruction.desc.equals(RESOURCE_STREAM_DESC);
+			case GET_CLASS_LOADER -> instruction.desc.equals(CLASS_LOADER_DESC);
 			default -> false;
 		};
 	}
@@ -228,6 +227,7 @@ public final class ClassLiteralModel implements EvaluatorModel {
 				case EQUALS -> bool(equalsClass(type, arguments.getFirst()));
 				case IS_ASSIGNABLE_FROM -> bool(isAssignable(type, classArgument(arguments.getFirst()), context));
 				case RESOURCE_STREAM -> resourceAsStream(type, arguments);
+				case GET_CLASS_LOADER -> classLoader(type, context);
 				default -> ModelResult.NOT_HANDLED;
 			};
 		} catch (UnresolvedClassException ex) {
@@ -270,52 +270,75 @@ public final class ClassLiteralModel implements EvaluatorModel {
 	}
 
 	/**
-	 * Resolves {@code Class.getResourceAsStream(name)} from the workspace's known resources, or the runtime JDK classes.
+	 * Resolves {@code Class.getClassLoader()}. Workspace classes belong to the application class loader,
+	 * and JDK classes to the loader of their module.
+	 *
+	 * @param type
+	 * 		Type of the class literal.
+	 * @param context
+	 * 		Current evaluation context.
+	 *
+	 * @return Loader of the class, {@code null} for the bootstrap loader, or a failure for loaders that are not modeled.
+	 *
+	 * @throws UnresolvedClassException
+	 * 		When the class is not known to the evaluator.
+	 */
+	@Nonnull
+	private ModelResult classLoader(@Nonnull Type type, @Nonnull EvaluationContext context) {
+		// Arrays are defined by their element type's loader, and primitives by the bootstrap loader.
+		Type element = elementType(type);
+		if (!isObject(element))
+			return ModelResult.yielded(NULL_CLASS_LOADER);
+
+		// For JDK classes, resolve the module and its associated loader.
+		Module module = ClassLoaderModel.jdkModule(element.getInternalName());
+		if (module != null) {
+			ClassLoader loader = module.getClassLoader();
+			if (loader == null)
+				return ModelResult.yielded(NULL_CLASS_LOADER);
+			if (loader == ClassLoader.getSystemClassLoader())
+				return ModelResult.yielded(ClassLoaderModel.APP_LOADER);
+			return ModelResult.failed("Cannot evaluate Class.getClassLoader: " + element.getInternalName()
+					+ " is defined by a loader the evaluator does not model, of module " + module.getName());
+		}
+
+		// For workspace classes, the loader is always the application loader.
+		requireNode(element, context);
+		return ModelResult.yielded(ClassLoaderModel.APP_LOADER);
+	}
+
+	/**
+	 * Resolves {@code Class.getResourceAsStream(name)} relative to the class's package. JDK classes search only their
+	 * module, which exposes its class files and encapsulates other resources.
 	 *
 	 * @param type
 	 * 		Type of the class literal.
 	 * @param arguments
 	 * 		Call arguments. The resource name.
 	 *
-	 * @return Stream of the first matching resource, or {@code null} when no resource matches and the JVM cannot
-	 * resolve the name from the JDK. Otherwise, the lookup fails.
+	 * @return Stream of the resource found by the class's loader or module, or {@code null} when there is none.
 	 */
 	@Nonnull
 	private ModelResult resourceAsStream(@Nonnull Type type, @Nonnull List<ReValue> arguments) {
-		// Arrays and primitives resolve names through the innermost element type's module and package.
-		if (type.getSort() != Type.OBJECT) {
-			Type element = type.getElementType();
-			return resourceAsStream(element, arguments);
-		}
-
-		// A JDK class searches its module, not the classpath/workspace supplied files.
-		String owner = type.getInternalName();
-		if (RuntimeWorkspaceResource.getInstance().getJvmClassBundle().get(owner) != null)
-			return ModelResult.yielded(ObjectValue.object(INPUT_STREAM_TYPE, Nullness.NULL));
-
 		Optional<String> nameText = arguments.getFirst() instanceof StringValue nameValue ? nameValue.getText() : Optional.empty();
 		if (nameText.isEmpty())
 			return ModelResult.failed("Cannot evaluate Class.getResourceAsStream: the resource name is not a known string constant");
 
-		String name = nameText.get();
-		String key = resourceKey(owner, name);
-		if (key == null)
-			return ModelResult.failed("Cannot evaluate Class.getResourceAsStream: the resource name has an empty, '.', '..', or backslash segment: " + name);
-
-		// Check all workspace resources for a matching resource.
-		for (WorkspaceResource resource : evaluator.getWorkspace().getAllResources(false)) {
-			FileInfo file = resource.getFileBundle().get(key);
-			if (file == null)
-				continue;
-
-			byte[] content = file.getRawContent();
-			if (content.length > MAX_RESOURCE_BYTES)
-				return ModelResult.failed("Cannot copy resource " + key + ": it is larger than the evaluator's limit of " + MAX_RESOURCE_BYTES + " bytes");
-
-			return ModelResult.yielded(new InstancedObjectValue<>(new ByteArrayInputStream(content)));
+		// Resources resolve relative to the class's package, unless the name is absolute.
+		// - Arrays resolve names through their element type.
+		// - Primitives belong to 'java.base', in no package.
+		Type element = elementType(type);
+		String owner = isObject(element) ? element.getInternalName() : "";
+		Module module = isObject(element) ? ClassLoaderModel.jdkModule(owner) : Object.class.getModule();
+		String name = resolveName(owner, nameText.get());
+		if (module != null) {
+			byte[] classFile = module == ClassLoaderModel.jdkModule(name) ? ClassLoaderModel.jdkClassFile(name) : null;
+			return classFile == null ? ModelResult.yielded(ObjectValue.object(INPUT_STREAM_TYPE, Nullness.NULL))
+					: ClassLoaderModel.stream(name, classFile);
 		}
 
-		return ModelResult.yielded(ObjectValue.object(INPUT_STREAM_TYPE, Nullness.NULL));
+		// Delegate to the class loader model for workspace classes.
+		return classLoaders.resourceAsStream(name);
 	}
 
 	/**
@@ -325,22 +348,13 @@ public final class ClassLiteralModel implements EvaluatorModel {
 	 * 		Resource name passed to the lookup.
 	 *
 	 * @return Name the class loader searches for, following {@link Class#getResourceAsStream(String)}.
-	 * {@code null} when the name is not canonical, since the class loader does not normalize such names.
 	 */
-	@Nullable
-	private static String resourceKey(@Nonnull String owner, @Nonnull String name) {
-		String key;
-		if (name.startsWith("/")) {
-			key = name.substring(1);
-		} else {
-			int slash = owner.lastIndexOf('/');
-			key = slash < 0 ? name : owner.substring(0, slash + 1) + name;
-		}
-		for (String segment : key.split("/", -1)) {
-			if (segment.isEmpty() || segment.equals(".") || segment.equals("..") || segment.indexOf('\\') >= 0)
-				return null;
-		}
-		return key;
+	@Nonnull
+	private static String resolveName(@Nonnull String owner, @Nonnull String name) {
+		if (name.startsWith("/"))
+			return name.substring(1);
+		int slash = owner.lastIndexOf('/');
+		return slash < 0 ? name : owner.substring(0, slash + 1) + name;
 	}
 
 	/**
@@ -806,6 +820,11 @@ public final class ClassLiteralModel implements EvaluatorModel {
 		path.getValue().asJvmClass().getClassReader()
 				.accept(node, ClassReader.SKIP_CODE | ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
 		return node;
+	}
+
+	@Nonnull
+	private static Type elementType(@Nonnull Type type) {
+		return type.getSort() == Type.ARRAY ? type.getElementType() : type;
 	}
 
 	private static boolean isObject(@Nonnull Type type) {

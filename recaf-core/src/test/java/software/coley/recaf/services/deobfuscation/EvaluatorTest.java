@@ -52,6 +52,7 @@ import software.coley.recaf.util.analysis.value.impl.ArrayValueImpl;
 import software.coley.recaf.util.analysis.value.impl.ClassLiteralValueImpl;
 import software.coley.recaf.workspace.model.Workspace;
 import software.coley.recaf.workspace.model.bundle.BasicJvmClassBundle;
+import software.coley.recaf.workspace.model.resource.RuntimeWorkspaceResource;
 import software.coley.recaf.workspace.model.resource.WorkspaceResource;
 import software.coley.recaf.workspace.model.resource.WorkspaceResourceBuilder;
 
@@ -117,6 +118,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * Tests for {@link Evaluator}.
  */
 public class EvaluatorTest extends TransformerTestBase {
+	private static final String LOADER_RUNNER = "a/b/LoaderRunner";
+
 	@Test
 	void testSimpleCharArrayToString() {
 		String src = """
@@ -4551,6 +4554,215 @@ public class EvaluatorTest extends TransformerTestBase {
 		assertEquals(0, readResourceStreamBytes(resourceStreamResult(workspace, Type.getObjectType("a/b/C"), "empty.txt")).length);
 	}
 
+	@Test
+	void classLoaderResourceStreamReadsWorkspaceResource() throws Exception {
+		// Obfuscators key decryption off resource bytes read through the class's loader.
+		Workspace workspace = resourceWorkspace("a/b/data.bin", "abc");
+		EvaluationResult result = runLoaderCode(workspace, "()Ljava/io/InputStream;", List.of(),
+				new LdcInsnNode(Type.getObjectType(LOADER_RUNNER)),
+				classGetClassLoader(),
+				new LdcInsnNode("a/b/data.bin"),
+				loaderGetResourceAsStream());
+		assertEquals("abc", readResourceStream(result));
+	}
+
+	@Test
+	void classLoaderResourceStreamDoesNotResolveNamesRelativeToThePackage() {
+		// Unlike Class.getResourceAsStream, loader names are always absolute.
+		Workspace workspace = resourceWorkspace("a/b/data.bin", "abc");
+		assertNullResource(loaderResourceStreamResult(workspace, "data.bin"));
+	}
+
+	@Test
+	void classLoaderResourceStreamWithLeadingSlashReturnsNull() {
+		// Loader names are never prefixed with a slash, so the JVM finds nothing.
+		Workspace workspace = resourceWorkspace("a/b/data.bin", "abc");
+		assertNullResource(loaderResourceStreamResult(workspace, "/a/b/data.bin"));
+	}
+
+	@Test
+	void classLoaderResourceStreamReadsJdkClassFile() throws Exception {
+		// The loader delegates to the JDK before the classpath, so the workspace copy is never seen.
+		Workspace workspace = resourceWorkspace("java/lang/Object.class", "fake");
+		byte[] expected = RuntimeWorkspaceResource.getRuntimeClass("java/lang/Object");
+		assertArrayEquals(expected, readResourceStreamBytes(loaderResourceStreamResult(workspace, "java/lang/Object.class")));
+	}
+
+	@Test
+	void classLoaderResourceStreamReadsWorkspaceResourceInJdkPackage() throws Exception {
+		// Resources that are not class files in JDK packages are encapsulated, so the classpath is searched.
+		Workspace workspace = resourceWorkspace("java/lang/data.txt", "abc");
+		assertEquals("abc", readResourceStream(loaderResourceStreamResult(workspace, "java/lang/data.txt")));
+	}
+
+	@Test
+	void classLoaderOfJdkClassIsTheBootstrapLoader() {
+		// Classes of the bootstrap loader report it as null, including primitives and arrays of either.
+		Workspace workspace = resourceWorkspace("a/b/data.bin", "abc");
+		for (String descriptor : List.of("Ljava/lang/String;", "[Ljava/lang/String;", "[[I")) {
+			EvaluationResult result = runLoaderCode(workspace, "()Ljava/lang/ClassLoader;", List.of(),
+					new LdcInsnNode(Type.getType(descriptor)),
+					classGetClassLoader());
+			assertNullResource(result);
+		}
+		EvaluationResult primitive = runLoaderCode(workspace, "()Ljava/lang/ClassLoader;", List.of(),
+				new LdcInsnNode(Type.getType("[I")),
+				classGetComponentType(),
+				classGetClassLoader());
+		assertNullResource(primitive);
+	}
+
+	@Test
+	void classLoaderOfWorkspaceArrayIsTheApplicationLoader() throws Exception {
+		// Arrays are defined by their element type's loader.
+		Workspace workspace = resourceWorkspace("a/b/data.bin", "abc");
+		EvaluationResult result = runLoaderCode(workspace, "()Ljava/io/InputStream;", List.of(),
+				new LdcInsnNode(Type.getType("[[L" + LOADER_RUNNER + ";")),
+				classGetClassLoader(),
+				new LdcInsnNode("a/b/data.bin"),
+				loaderGetResourceAsStream());
+		assertEquals("abc", readResourceStream(result));
+	}
+
+	@Test
+	void classLoaderOfPlatformOrUnknownClassAborts() {
+		// The platform loader is not modeled, and an unknown class has no known loader.
+		// If there's ever a need to actually support operations on modules like 'java.sql' then we can revisit this.
+		Workspace workspace = resourceWorkspace("a/b/data.bin", "abc");
+		for (String name : List.of("java/sql/Connection", "a/b/Missing")) {
+			EvaluationResult result = runLoaderCode(workspace, "()Ljava/lang/ClassLoader;", List.of(),
+					new LdcInsnNode(Type.getObjectType(name)),
+					classGetClassLoader());
+			assertInstanceOf(EvaluationFailureResult.class, result, name);
+		}
+	}
+
+	@Test
+	void classLoaderResourceStreamOnOtherLoaderIsNotModeled() {
+		// A loader of unknown origin may be a custom loader, so it must not read the workspace's resources.
+		// Ordinary dispatch on the unknown loader may still yield an unknown stream.
+		Workspace workspace = resourceWorkspace("a/b/data.bin", "abc");
+		EvaluationResult result = runLoaderCode(workspace, "(Ljava/lang/ClassLoader;)Ljava/io/InputStream;",
+				List.of(ObjectValue.object(Type.getObjectType("java/lang/ClassLoader"), Nullness.NOT_NULL)),
+				new VarInsnNode(Opcodes.ALOAD, 0),
+				new LdcInsnNode("a/b/data.bin"),
+				loaderGetResourceAsStream());
+		if (result instanceof EvaluationYieldResult(ReValue value))
+			assertFalse(value instanceof InstancedObjectValue<?>, "Unknown loader must not yield a known stream");
+	}
+
+	@Test
+	void systemClassLoaderReadsWorkspaceResource() throws Exception {
+		// The system loader is the application loader, which loads the workspace.
+		Workspace workspace = resourceWorkspace("a/b/data.bin", "abc");
+		EvaluationResult viaLoader = runLoaderCode(workspace, "()Ljava/io/InputStream;", List.of(),
+				new MethodInsnNode(Opcodes.INVOKESTATIC, "java/lang/ClassLoader", "getSystemClassLoader", "()Ljava/lang/ClassLoader;", false),
+				new LdcInsnNode("a/b/data.bin"),
+				loaderGetResourceAsStream());
+		assertEquals("abc", readResourceStream(viaLoader));
+		EvaluationResult viaStatic = runLoaderCode(workspace, "()Ljava/io/InputStream;", List.of(),
+				new LdcInsnNode("a/b/data.bin"),
+				new MethodInsnNode(Opcodes.INVOKESTATIC, "java/lang/ClassLoader", "getSystemResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", false));
+		assertEquals("abc", readResourceStream(viaStatic));
+	}
+
+	@Test
+	void contextClassLoaderReadsWorkspaceResource() throws Exception {
+		// The main thread's context loader is the application loader.
+		Workspace workspace = resourceWorkspace("a/b/data.bin", "abc");
+		EvaluationResult result = runLoaderCode(workspace, "()Ljava/io/InputStream;", List.of(),
+				currentThread(),
+				new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/Thread", "getContextClassLoader", "()Ljava/lang/ClassLoader;", false),
+				new LdcInsnNode("a/b/data.bin"),
+				loaderGetResourceAsStream());
+		assertEquals("abc", readResourceStream(result));
+	}
+
+	@Test
+	void contextClassLoaderCanBeReplaced() {
+		// The thread reports the loader it was last given.
+		Workspace workspace = resourceWorkspace("a/b/data.bin", "abc");
+		EvaluationResult result = runLoaderCode(workspace, "()Ljava/lang/ClassLoader;", List.of(),
+				currentThread(),
+				new InsnNode(Opcodes.ACONST_NULL),
+				new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/Thread", "setContextClassLoader", "(Ljava/lang/ClassLoader;)V", false),
+				currentThread(),
+				new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/Thread", "getContextClassLoader", "()Ljava/lang/ClassLoader;", false));
+		assertNullResource(result);
+	}
+
+	@Test
+	void resourceStreamOnPrimitiveClassReturnsNull() {
+		// Primitive classes belong to 'java.base', which encapsulates its resources.
+		Workspace workspace = resourceWorkspace("data.txt", "abc");
+		EvaluationResult result = runLoaderCode(workspace, "()Ljava/io/InputStream;", List.of(),
+				new LdcInsnNode(Type.getType("[I")),
+				classGetComponentType(),
+				new LdcInsnNode("/data.txt"),
+				new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/Class", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", false));
+		assertNullResource(result);
+	}
+
+	@Test
+	void resourceStreamOnJdkClassReadsClassFilesOfItsModule() throws Exception {
+		// JDK modules do not encapsulate class files, so relative and absolute names in the same module resolve.
+		Workspace workspace = resourceWorkspace("java/lang/Object.class", "fake");
+		Type string = Type.getObjectType("java/lang/String");
+		assertArrayEquals(RuntimeWorkspaceResource.getRuntimeClass("java/lang/Object"),
+				readResourceStreamBytes(resourceStreamResult(workspace, string, "Object.class")));
+		assertArrayEquals(RuntimeWorkspaceResource.getRuntimeClass("java/util/List"),
+				readResourceStreamBytes(resourceStreamResult(workspace, string, "/java/util/List.class")));
+
+		// A JDK class only searches its own module, and 'java.sql' is not 'java.base'.
+		assertNullResource(resourceStreamResult(workspace, string, "/java/sql/Connection.class"));
+	}
+
+	@Test
+	void resourceStreamOnClassInRecafRuntimePackageReadsWorkspace() throws Exception {
+		// Libraries bundled with Recaf are not JDK classes, so a workspace copy of them uses the workspace's resources.
+		Workspace workspace = resourceWorkspace("org/objectweb/asm/data.txt", "abc");
+		assertEquals("abc", readResourceStream(resourceStreamResult(workspace, Type.getObjectType("org/objectweb/asm/ClassReader"), "data.txt")));
+	}
+
+	@Nonnull
+	private static EvaluationResult runLoaderCode(@Nonnull Workspace workspace, @Nonnull String desc,
+	                                              @Nonnull List<ReValue> arguments, @Nonnull AbstractInsnNode... code) {
+		ClassNode runner = syntheticClass(LOADER_RUNNER, Opcodes.ACC_PUBLIC);
+		AbstractInsnNode[] body = Arrays.copyOf(code, code.length + 1);
+		body[code.length] = new InsnNode(Opcodes.ARETURN);
+		runner.methods.add(syntheticMethod("run", desc, Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC, body));
+		return evaluatorWithOverrides(workspace, runner).evaluate(runner.name, "run", desc, null, arguments);
+	}
+
+	@Nonnull
+	private static EvaluationResult loaderResourceStreamResult(@Nonnull Workspace workspace, @Nonnull String name) {
+		return runLoaderCode(workspace, "()Ljava/io/InputStream;", List.of(),
+				new LdcInsnNode(Type.getObjectType(LOADER_RUNNER)),
+				classGetClassLoader(),
+				new LdcInsnNode(name),
+				loaderGetResourceAsStream());
+	}
+
+	@Nonnull
+	private static MethodInsnNode classGetClassLoader() {
+		return new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/Class", "getClassLoader", "()Ljava/lang/ClassLoader;", false);
+	}
+
+	@Nonnull
+	private static MethodInsnNode classGetComponentType() {
+		return new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/Class", "getComponentType", "()Ljava/lang/Class;", false);
+	}
+
+	@Nonnull
+	private static MethodInsnNode loaderGetResourceAsStream() {
+		return new MethodInsnNode(Opcodes.INVOKEVIRTUAL, "java/lang/ClassLoader", "getResourceAsStream", "(Ljava/lang/String;)Ljava/io/InputStream;", false);
+	}
+
+	@Nonnull
+	private static MethodInsnNode currentThread() {
+		return new MethodInsnNode(Opcodes.INVOKESTATIC, "java/lang/Thread", "currentThread", "()Ljava/lang/Thread;", false);
+	}
+
 	@Nonnull
 	private static Workspace resourceWorkspace(@Nonnull String name, @Nonnull String content) {
 		return resourceWorkspace(name, content.getBytes(StandardCharsets.UTF_8));
@@ -4600,7 +4812,7 @@ public class EvaluatorTest extends TransformerTestBase {
 	}
 
 	private static void assertNullResource(@Nonnull EvaluationResult result) {
-		ReValue value = assertInstanceOf(EvaluationYieldResult.class, result).value();
+		ReValue value = assertInstanceOf(EvaluationYieldResult.class, result, result::toString).value();
 		assertTrue(value instanceof ObjectValue object && object.isNull());
 	}
 

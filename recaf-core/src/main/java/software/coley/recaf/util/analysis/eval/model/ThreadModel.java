@@ -129,6 +129,11 @@ public final class ThreadModel implements EvaluatorModel {
 				yield voidResult();
 			}
 			case "isInterrupted" -> ModelResult.yielded(IntValue.of(state.interrupted ? 1 : 0));
+			case "getContextClassLoader" -> ModelResult.yielded(state.contextClassLoader);
+			case "setContextClassLoader" -> {
+				state.contextClassLoader = arguments.getFirst();
+				yield voidResult();
+			}
 			default -> ModelResult.NOT_HANDLED;
 		};
 	}

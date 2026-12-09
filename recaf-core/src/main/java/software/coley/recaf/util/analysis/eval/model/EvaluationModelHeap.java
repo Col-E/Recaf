@@ -33,7 +33,7 @@ public final class EvaluationModelHeap {
 	@Nonnull
 	public ThreadState createMainThread() {
 		ObjectValue value = object("java/lang/Thread");
-		ThreadState state = new ThreadState(value, "java/lang/Thread", nextThreadId++, "main", null);
+		ThreadState state = new ThreadState(value, "java/lang/Thread", nextThreadId++, "main", null, ClassLoaderModel.APP_LOADER);
 		state.setStatus(ThreadStatus.RUNNING);
 		states.put(value, state);
 		return state;
@@ -50,7 +50,9 @@ public final class EvaluationModelHeap {
 	@Nonnull
 	public ThreadState createThread(@Nonnull String type, @Nullable ThreadState parent) {
 		ObjectValue value = object(type);
-		ThreadState state = new ThreadState(value, type, nextThreadId++, "Thread-" + (nextThreadId - 2), parent == null ? null : parent.value);
+		ThreadState state = new ThreadState(value, type, nextThreadId++, "Thread-" + (nextThreadId - 2),
+				parent == null ? null : parent.value,
+				parent == null ? ClassLoaderModel.APP_LOADER : parent.contextClassLoader);
 		states.put(value, state);
 		return state;
 	}
@@ -127,14 +129,17 @@ public final class EvaluationModelHeap {
 		@Nullable
 		InvokeDynamicExecutor.EvaluatedLambdaValue runnable;
 		String name;
+		ReValue contextClassLoader;
 		private ThreadStatus status = ThreadStatus.NEW;
 		private boolean started;
 		boolean interrupted;
 		@Nullable
 		private EvaluationResult failure;
 
-		private ThreadState(ObjectValue value, String type, long id, String name, ObjectValue parent) {
+		private ThreadState(ObjectValue value, String type, long id, String name, ObjectValue parent,
+		                    ReValue contextClassLoader) {
 			this.value = value;
+			this.contextClassLoader = contextClassLoader;
 			this.type = type;
 			this.id = id;
 			this.name = name;
