@@ -547,6 +547,91 @@ public class StaticValueInliningTest extends TransformerTestBase {
 		assertEquals(42, invokeStatic("Example", "run", "Example", "Flag", "Registry"));
 	}
 
+	@Test
+	void nonPrivateStaticAssignedOnlyInClinitIsInlined() {
+		compileFull("Example", """
+				class Example {
+				    static int seed;
+				    static { seed = 40 + two(); }
+				    private static int two() { return 2; }
+				    static int run() { return seed; }
+				}
+				""");
+
+		// No class other than Example writes the field, and Example only writes it in its initializer,
+		// so the field is effectively final even though it is not private (implying an outside source could write to it).
+		assertEquals(42, invokeStatic("Example", "run", "Example"));
+		transformAndApply(List.of(StaticValueInliningTransformer.class));
+		assertEquals(42, invokeStatic("Example", "run", "Example"));
+		assertEquals(0, StringUtil.count("getstatic Example.seed", disassemble(get("Example"), true)));
+	}
+
+	@Test
+	void nonPrivateStaticWrittenByOtherClassIsNotInlined() {
+		compileFull("Example", """
+				class Other {
+				    static void set() { Example.seed = 9; }
+				}
+				class Example {
+				    static int seed;
+				    static { seed = 42; }
+				    static int run() {
+				        Other.set();
+				        return seed;
+				    }
+				}
+				""");
+
+		// Other changes the field after initialization, so the initializer's value must not be inlined.
+		assertEquals(9, invokeStatic("Example", "run", "Example", "Other"));
+		transformAndApply(List.of(StaticValueInliningTransformer.class));
+		assertEquals(9, invokeStatic("Example", "run", "Example", "Other"));
+	}
+
+	@Test
+	void nonPrivateStaticWrittenThroughSubclassIsNotInlined() {
+		compileFull("Example", """
+				class Sub extends Example {
+				    static void set() { Sub.seed = 9; }
+				}
+				class Example {
+				    static int seed;
+				    static { seed = 42; }
+				    static int run() {
+				        Sub.set();
+				        return seed;
+				    }
+				}
+				""");
+
+		// The write references the field through the subclass, but the JVM resolves it to Example.seed.
+		assertEquals(9, invokeStatic("Example", "run", "Example", "Sub"));
+		transformAndApply(List.of(StaticValueInliningTransformer.class));
+		assertEquals(9, invokeStatic("Example", "run", "Example", "Sub"));
+	}
+
+	@Test
+	void privateStaticWrittenByNestmateIsNotInlined() {
+		compileFull("Example", """
+				class Example {
+				    private static int seed;
+				    static { seed = 42; }
+				    static class Inner {
+				        static void set() { seed = 9; }
+				    }
+				    static int run() {
+				        Inner.set();
+				        return seed;
+				    }
+				}
+				""");
+
+		// Nestmates write private fields directly rather than through a synthetic accessor in Example.
+		assertEquals(9, invokeStatic("Example", "run", "Example", "Example$Inner"));
+		transformAndApply(List.of(StaticValueInliningTransformer.class));
+		assertEquals(9, invokeStatic("Example", "run", "Example", "Example$Inner"));
+	}
+
 	private void validateNoInlining(@Nonnull String assembly) {
 		validateNoTransformation(assembly, List.of(StaticValueInliningTransformer.class));
 	}

@@ -4,6 +4,9 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import jakarta.enterprise.context.Dependent;
 import jakarta.inject.Inject;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.Type;
 import org.objectweb.asm.tree.AbstractInsnNode;
@@ -16,19 +19,21 @@ import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.VarInsnNode;
 import org.objectweb.asm.tree.analysis.Frame;
 import software.coley.collections.Unchecked;
+import software.coley.recaf.RecafConstants;
 import software.coley.recaf.analytics.logging.DebuggingLogger;
 import software.coley.recaf.analytics.logging.Logging;
 import software.coley.recaf.info.JvmClassInfo;
 import software.coley.recaf.info.member.FieldMember;
 import software.coley.recaf.services.inheritance.InheritanceGraph;
 import software.coley.recaf.services.inheritance.InheritanceGraphService;
+import software.coley.recaf.services.inheritance.InheritanceVertex;
 import software.coley.recaf.services.transform.CollectionTransformer;
 import software.coley.recaf.services.transform.JvmClassTransformer;
 import software.coley.recaf.services.transform.JvmTransformerContext;
 import software.coley.recaf.services.transform.TransformationException;
 import software.coley.recaf.services.transform.TransformationParameter;
-import software.coley.recaf.util.ClassMethodPair;
 import software.coley.recaf.util.AsmInsnUtil;
+import software.coley.recaf.util.ClassMethodPair;
 import software.coley.recaf.util.analysis.Nullness;
 import software.coley.recaf.util.analysis.ReAnalyzer;
 import software.coley.recaf.util.analysis.ReFrame;
@@ -59,7 +64,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 /**
- * A transformer that collects values of {@code static final} field assignments.
+ * A transformer that collects values of {@code static} fields that are {@code final} or effectively {@code final}.
  * <ul>
  *     <li>Intended to be used in combination with {@link StaticValueInliningTransformer}.</li>
  *     <li>Can also be used as a {@link GetStaticLookup}</li>
@@ -83,6 +88,7 @@ public class StaticValueCollectionTransformer implements JvmClassTransformer, Co
 	private final Set<String> mutableArrays = ConcurrentHashMap.newKeySet();
 	private final InheritanceGraphService graphService;
 	private InheritanceGraph inheritanceGraph;
+	private Set<String> unseenWrittenFields = Set.of();
 
 	@Inject
 	public StaticValueCollectionTransformer(@Nonnull InheritanceGraphService graphService) {
@@ -103,7 +109,7 @@ public class StaticValueCollectionTransformer implements JvmClassTransformer, Co
 	public ReValue getStaticValue(@Nonnull String className, @Nonnull String fieldName, @Nonnull String fieldDesc) {
 		// A final array reference only means it cannot be re-assigned.
 		// The array contents are still mutable, so we cannot treat the array as a constant.
-		if (fieldDesc.startsWith("[") && mutableArrays.contains(arrayKey(className, fieldName, fieldDesc)))
+		if (fieldDesc.startsWith("[") && mutableArrays.contains(qualifiedKey(className, fieldName, fieldDesc)))
 			return null;
 
 		// Otherwise, if the field is final, and we have a known value, return it.
@@ -158,6 +164,7 @@ public class StaticValueCollectionTransformer implements JvmClassTransformer, Co
 	@Override
 	public void setup(@Nonnull JvmTransformerContext context, @Nonnull Workspace workspace) {
 		inheritanceGraph = graphService.getOrCreateInheritanceGraph(workspace);
+		unseenWrittenFields = collectUnseenStaticWrites(workspace.getPrimaryResource());
 	}
 
 	@Override
@@ -173,26 +180,20 @@ public class StaticValueCollectionTransformer implements JvmClassTransformer, Co
 		// Remove a previous pass's result before rebuilding this class's finalized state.
 		classValues.remove(className);
 
-		// TODO: Make some parameters for this
-		//  - Option to make unsafe assumptions
-		//    - treat all effectively final candidates as actually final
-		//  - Option to scan other classes for references to our fields to have more thorough 'effective-final' checking
-		//    - will be slower, but it will be opt-in and off by default
+		// TODO: Option to make unsafe assumptions, treating all effectively final candidates as actually final.
 
 		// Populate initial values based on field's default value attribute.
 		for (FieldMember field : initialClassState.getFields()) {
 			if (!field.hasStaticModifier())
 				continue;
 
-			// Add to effectively-final container if it is 'static final'
-			// If the field is private add it to the "maybe" effectively-final list, and we'll confirm it later
+			// Add to effectively-final container if it is 'static final'.
+			// Otherwise, if only this class writes to it, add it to the "maybe" effectively-final list,
+			// and we'll confirm it later. Private fields need this check too since nest-mates can write them.
 			if (field.hasFinalModifier())
 				finalContainer.add(field.getName(), field.getDescriptor());
-			else if (field.hasPrivateModifier())
+			else if (!unseenWrittenFields.contains(qualifiedKey(className, field.getName(), field.getDescriptor())))
 				finalContainer.addMaybe(field.getName(), field.getDescriptor());
-
-			// TODO: As mentioned above, we can add another 'else' case here for non-private fields
-			//  but then we need to make sure no other classes write to those fields. So its more computational work...
 
 			// Skip if there is no default value.
 			Object defaultValue = field.getDefaultValue();
@@ -254,7 +255,7 @@ public class StaticValueCollectionTransformer implements JvmClassTransformer, Co
 
 				// Otherwise, the array mutation is happening outside of initialization, so its effectively mutable.
 				if (!isReadOnlyArrayUse(method, fieldInsn))
-					mutableArrays.add(arrayKey(fieldInsn.owner, fieldInsn.name, fieldInsn.desc));
+					mutableArrays.add(qualifiedKey(fieldInsn.owner, fieldInsn.name, fieldInsn.desc));
 			}
 		}
 
@@ -449,6 +450,65 @@ public class StaticValueCollectionTransformer implements JvmClassTransformer, Co
 			classValues.remove(className);
 		else
 			classValues.put(className, valuesContainer);
+	}
+
+	/**
+	 * Per-class analysis in {@link #transform} only sees writes a class makes to its own fields by its own name.
+	 * Any other write, such as one from another class or one through a subclass reference, is collected here.
+	 *
+	 * @param resource
+	 * 		Resource holding the classes to transform.
+	 *
+	 * @return Keys from {@link #qualifiedKey(String, String, String)} of static fields with writes the owning class cannot see.
+	 */
+	@Nonnull
+	private Set<String> collectUnseenStaticWrites(@Nonnull WorkspaceResource resource) {
+		Set<String> fields = new HashSet<>();
+		resource.jvmAllClassBundleStreamRecursive().forEach(bundle -> bundle.forEach(cls -> {
+			String writer = cls.getName();
+			cls.getClassReader().accept(new ClassVisitor(RecafConstants.getAsmVersion()) {
+				@Override
+				public MethodVisitor visitMethod(int access, String name, String descriptor, String signature, String[] exceptions) {
+					return new MethodVisitor(api) {
+						@Override
+						public void visitFieldInsn(int opcode, String owner, String name, String descriptor) {
+							if (opcode != Opcodes.PUTSTATIC)
+								return;
+							String declaringClass = resolveFieldOwner(owner, name, descriptor);
+							if (!writer.equals(owner) || !owner.equals(declaringClass))
+								fields.add(qualifiedKey(declaringClass, name, descriptor));
+						}
+					};
+				}
+			}, ClassReader.SKIP_DEBUG | ClassReader.SKIP_FRAMES);
+		}));
+		return fields;
+	}
+
+	/**
+	 * @param owner
+	 * 		Class the field is referenced through.
+	 * @param name
+	 * 		Field name.
+	 * @param desc
+	 * 		Field descriptor.
+	 *
+	 * @return Name of the class declaring the field, or {@code owner} if it cannot be found.
+	 */
+	@Nonnull
+	private String resolveFieldOwner(@Nonnull String owner, @Nonnull String name, @Nonnull String desc) {
+		// Static fields of interfaces are always final, so only the super-class chain needs to be checked.
+		Set<String> visited = new HashSet<>();
+		String current = owner;
+		while (current != null && visited.add(current)) {
+			InheritanceVertex vertex = inheritanceGraph.getVertex(current);
+			if (vertex == null)
+				break;
+			if (vertex.hasField(name, desc))
+				return current;
+			current = vertex.getValue().getSuperName();
+		}
+		return owner;
 	}
 
 	/**
@@ -869,8 +929,18 @@ public class StaticValueCollectionTransformer implements JvmClassTransformer, Co
 		return false;
 	}
 
+	/**
+	 * @param owner
+	 * 		Class declaring the field.
+	 * @param name
+	 * 		Field name.
+	 * @param desc
+	 * 		Field descriptor.
+	 *
+	 * @return Field key including its declaring class.
+	 */
 	@Nonnull
-	private static String arrayKey(@Nonnull String owner, @Nonnull String name, @Nonnull String desc) {
+	private static String qualifiedKey(@Nonnull String owner, @Nonnull String name, @Nonnull String desc) {
 		return owner + '.' + key(name, desc);
 	}
 
