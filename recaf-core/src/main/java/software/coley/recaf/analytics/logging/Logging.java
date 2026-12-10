@@ -1,16 +1,13 @@
 package software.coley.recaf.analytics.logging;
 
 import io.jstach.rainbowgum.KeyValues;
-import io.jstach.rainbowgum.LogAppender;
 import io.jstach.rainbowgum.LogConfig;
 import io.jstach.rainbowgum.LogEncoder;
 import io.jstach.rainbowgum.LogEvent;
 import io.jstach.rainbowgum.LogFormatter;
 import io.jstach.rainbowgum.LogOutput;
-import io.jstach.rainbowgum.LogRouter.Router.RouterFactory;
 import io.jstach.rainbowgum.RainbowGum;
-import io.jstach.rainbowgum.output.FileOutput;
-import io.jstach.rainbowgum.output.FileOutputBuilder;
+import io.jstach.rainbowgum.file.FileOutput;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import org.slf4j.Logger;
@@ -19,6 +16,7 @@ import org.slf4j.event.Level;
 import software.coley.recaf.util.ExcludeFromJacocoGeneratedReport;
 
 import java.nio.file.Path;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.Collections;
@@ -45,7 +43,7 @@ public class Logging {
 	private static final Map<Path, FileLogSink> fileSinks = new ConcurrentHashMap<>();
 	private static final LogConfig FILE_OUTPUT_CONFIG = LogConfig.builder().build();
 	private static final LogFormatter EVENT_FORMATTER = createEventFormatter();
-	private static final LogEncoder EVENT_ENCODER = LogEncoder.of(EVENT_FORMATTER);
+	private static final LogEncoder EVENT_ENCODER = LogEncoder.of(EVENT_FORMATTER).provide("recaf", FILE_OUTPUT_CONFIG);
 	private static volatile boolean configured;
 	private static Level interceptLevel = Level.INFO;
 
@@ -155,11 +153,10 @@ public class Logging {
 					route.level(System.Logger.Level.TRACE);
 					route.appender("console", appender -> {
 						appender.output(LogOutput.ofStandardOut());
-						appender.encoder(EVENT_ENCODER);
-						appender.flag(LogAppender.AppenderFlag.IMMEDIATE_FLUSH);
+						appender.encoder(LogEncoder.of(EVENT_FORMATTER));
 					});
-					route.factory(RouterFactory.of(event ->
-							RecafLoggingFilter.allowsConsole(event.loggerName(), event.level()) ? event : null));
+					route.filter(event ->
+							RecafLoggingFilter.allowsConsole(event.loggerName(), event.level()) ? event : null);
 				})
 				.build();
 	}
@@ -252,7 +249,9 @@ public class Logging {
 	@Nonnull
 	private static LogEvent toEvent(@Nonnull String loggerName, @Nonnull Level level,
 	                                @Nullable String message, @Nullable Throwable throwable) {
-		return LogEvent.of(toSystemLevel(level), loggerName, String.valueOf(message), KeyValues.of(), throwable);
+		Thread thread = Thread.currentThread();
+		return LogEvent.of(Instant.now(), thread.getName(), thread.threadId(), toSystemLevel(level), loggerName,
+				String.valueOf(message), KeyValues.of(), throwable);
 	}
 
 	/**
@@ -270,12 +269,12 @@ public class Logging {
 		private FileLogSink(@Nonnull Path path) {
 			this.path = path;
 
-			output = new FileOutputBuilder("recaf-file")
-					.fileName(path.toString())
-					.append(true)
-					.prudent(true)
-					.bufferSize(FileOutput.DEFAULT_BUFFER_SIZE)
-					.build();
+			output = FileOutput.of(builder -> builder
+							.fileName(path.toString())
+							.append(true)
+							.prudent(true)
+							.bufferSize(FileOutput.DEFAULT_BUFFER_SIZE))
+					.provide("recaf-file", FILE_OUTPUT_CONFIG);
 			output.start(FILE_OUTPUT_CONFIG);
 
 			// Auto-register this sink.

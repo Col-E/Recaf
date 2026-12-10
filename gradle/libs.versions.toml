@@ -11,28 +11,28 @@ cdi-api = "4.1.0"
 cdi-impl = "6.0.4.Final"
 cfr = "0.152"
 dex = "9820dea8be"
-diffutils = "4.17"
+diffutils = "4.18"
 docking = "0.16.0"
-downgrader = "1.3.6"
+downgrader = "2.0.1"
 extra-collections = "1.8.1"
 extra-observables = "1.3.0"
-gson = "2.14.0"
+gson = "2.15.0"
 ikonli = "12.4.0"
 image-io-ext = { strictly = "3.0.2" } # newer release breaks ico plugin
 image-io-ext-ico = "3.0.2"
 instrument-server = "1.6.0"
-jackson = "2.22.0"
+jackson = "2.23.0"
 jakarta-annotation = "3.0.0"
 jasm = "3.2.1"
-jelf = "0.11.0"
+jelf = "0.12.0"
 jlinker = "3.0.1"
 junit = "5.13.4"
 junit-launch = "1.13.4"
-jsvg = "2.1.0"
+jsvg = "2.2.0"
 lljzip = "2.9.2"
-rainbowgum = "0.8.2"
-mapping-io = "0.8.0"
-mockito = "5.23.0"
+rainbowgum = "1.0.1"
+mapping-io = "0.9.2"
+mockito = "5.25.0"
 monocle = "21.0.2" # no builds for newer JavaFX, headless platform for tests, move to build-in javafx headless later
 natural-order = "1.1"
 picocli = "4.7.7"
@@ -51,7 +51,7 @@ checker-processor = "2.0.4"
 javafx-plugin = "0.1.0"
 license-report = "3.1.5"
 shadow = "9.1.0"
-peterabeles-gversion = "1.10.3"
+peterabeles-gversion = "1.11.0"
 
 [libraries]
 acc-agent = { module = "software.coley:javafx-access-agent", version.ref = "acc-agent" }
@@ -124,6 +124,7 @@ jsvg = { module = "com.github.weisj:jsvg", version.ref = "jsvg" }
 lljzip = { module = "software.coley:lljzip", version.ref = "lljzip" }
 
 rainbowgum-core = { module = "io.jstach.rainbowgum:rainbowgum-core", version.ref = "rainbowgum" }
+rainbowgum-file = { module = "io.jstach.rainbowgum:rainbowgum-file", version.ref = "rainbowgum" }
 rainbowgum-slf4j = { module = "io.jstach.rainbowgum:rainbowgum-slf4j", version.ref = "rainbowgum" }
 
 mapping-io = { module = "net.fabricmc:mapping-io", version.ref = "mapping-io" }
@@ -179,6 +180,7 @@ cdi = [
 ]
 logging = [
     "rainbowgum-core",
+    "rainbowgum-file",
     "rainbowgum-slf4j"
 ]
 ikonli = [
