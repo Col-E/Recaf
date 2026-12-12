@@ -275,6 +275,28 @@ class RegexSyntaxHighlighterTest {
 	}
 
 	@Nested
+	class LongLiterals {
+		@Test
+		void stringWithManyEscapesIsStyledWithoutOverflow() {
+			// Some obfuscators with long strings that happen to be Unicode result in very long series of escape sequences.
+			// We don't want those to process slowly or overflow. We have our line length limit which is the upper bound
+			// to test against. Around 12k repeats gets us to that point.
+			String literal = "\"" + "\\u00dc\\n".repeat(12_000) + "\"";
+			String text = "String s = " + literal + ";";
+			for (RegexRule language : List.of(getJavaLanguage(), RegexLanguages.getJasmLanguage())) {
+				RegexSyntaxHighlighter highlighter = new RegexSyntaxHighlighter(language);
+				StyleSpans<Collection<String>> spans = assertDoesNotThrow(() ->
+						highlighter.createStyleSpans(text, 0, text.length()));
+
+				// The whole literal, including its quotes, should be one string span.
+				int literalStart = text.indexOf('"');
+				assertEquals(List.of("string"), List.copyOf(styleAt(spans, literalStart)));
+				assertEquals(List.of("string"), List.copyOf(styleAt(spans, literalStart + literal.length() - 1)));
+			}
+		}
+	}
+
+	@Nested
 	class InputGuards {
 		private static final RegexSyntaxHighlighter JAVA = new RegexSyntaxHighlighter(getJavaLanguage());
 
