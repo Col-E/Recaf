@@ -46,14 +46,14 @@ dependencies {
     testImplementation(libs.jackson)
 }
 
-// Force generation of gversion data class when the version information is not up-to-date
-tasks.register('conditionalBuildConfigUpdate') {
-    if (!isBuildConfigUpToDate()) {
-        finalizedBy createVersionFile
-    }
+// Generate the gversion data class before compiling, but only when it is missing or its version is stale.
+// The check must run at execution time, since 'clean' deletes the generated class after configuration.
+tasks.named('createVersionFile') {
+    onlyIf { !isBuildConfigUpToDate() }
 }
-
-project.compileJava.dependsOn('conditionalBuildConfigUpdate')
+tasks.named('compileJava') {
+    dependsOn 'createVersionFile'
+}
 
 gversion {
     srcDir = "src/generated/java/"
@@ -63,7 +63,6 @@ gversion {
     debug = true
     language = "java"
     explicitType = false
-    annotate = false
 }
 
 sourceSets {
