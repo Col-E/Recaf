@@ -443,9 +443,10 @@ public class InheritanceGraph {
 
 		// Lookup vertex for the child type, and see if any parent contains the supposed super/interface type.
 		InheritanceVertex secondVertex = getVertex(second);
-		if (secondVertex != null && secondVertex.hasParent(first))
-			return true;
+		if (secondVertex != null)
+			return secondVertex.hasParent(first);
 
+		// The child type is not in the workspace, but may be a direct parent of types that are.
 		// Lookup vertex for the parent type, and see if any child contains the supposed type.
 		InheritanceVertex firstVertex = getVertex(first);
 		return firstVertex != null && firstVertex.hasChild(second);
@@ -495,23 +496,23 @@ public class InheritanceGraph {
 	 */
 	@Nonnull
 	public String getCommon(@Nonnull String first, @Nonnull String second) {
-		// Easy base cases
+		// Easy base cases.
 		if (OBJECT.equals(first) || OBJECT.equals(second))
 			return OBJECT;
 		if (first.equals(second))
 			return first;
 
-		// Try with the first name
+		// Try with the first name.
 		InheritanceVertex vertex = getVertex(first);
 		if (vertex != null)
 			return getCommon(vertex, first, second);
 
-		// Try again but with the other name
+		// Try again but with the other name.
 		vertex = getVertex(second);
 		if (vertex != null)
 			return getCommon(vertex, second, first);
 
-		// Neither is resolvable
+		// Neither is resolvable.
 		return OBJECT;
 	}
 
@@ -570,6 +571,57 @@ public class InheritanceGraph {
 		} while (!queue.isEmpty());
 
 		// Fallback option, if no common parent was found, return Object.
+		return OBJECT;
+	}
+
+	/**
+	 * @param first
+	 * 		First class name.
+	 * @param second
+	 * 		Second class name.
+	 *
+	 * @return One of the types if it is assignable from the other,
+	 * otherwise the closest shared super-class, or {@code java/lang/Object} if there is none.
+	 */
+	@Nonnull
+	public String getCommonSuperClass(@Nonnull String first, @Nonnull String second) {
+		// Easy base cases.
+		if (OBJECT.equals(first) || OBJECT.equals(second))
+			return OBJECT;
+		if (first.equals(second))
+			return first;
+
+		// If one of the types is assignable from the other, return that type.
+		if (isAssignableFrom(first, second))
+			return first;
+		if (isAssignableFrom(second, first))
+			return second;
+
+		// Unrelated interfaces only share 'Object'.
+		InheritanceVertex firstVertex = getVertex(first);
+		InheritanceVertex secondVertex = getVertex(second);
+		if ((firstVertex != null && firstVertex.getValue().hasInterfaceModifier())
+				|| (secondVertex != null && secondVertex.getValue().hasInterfaceModifier()))
+			return OBJECT;
+
+		// We can only walk the hierarchy of a type that is resolvable, so try the other one if needed.
+		if (firstVertex == null) {
+			firstVertex = secondVertex;
+			second = first;
+		}
+		if (firstVertex == null)
+			return OBJECT;
+
+		// Walk up the first type's super-classes, the first one the second type extends is the closest common type.
+		Set<String> visited = new HashSet<>();
+		String superName = firstVertex.getValue().getSuperName();
+		while (superName != null && !OBJECT.equals(superName) && visited.add(superName)) {
+			if (isAssignableFrom(superName, second))
+				return superName;
+
+			InheritanceVertex superVertex = getVertex(superName);
+			superName = superVertex == null ? null : superVertex.getValue().getSuperName();
+		}
 		return OBJECT;
 	}
 

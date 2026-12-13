@@ -139,6 +139,56 @@ class InheritanceGraphTest extends TestBase {
 	}
 
 	@Test
+	void getCommonSuperClass() {
+		String edibleName = Inheritance.Edible.class.getName().replace('.', '/');
+		String appleName = Inheritance.Apple.class.getName().replace('.', '/');
+		String grapeName = Inheritance.Grape.class.getName().replace('.', '/');
+
+		// Apple/Grape only share an interface, which is not a valid common super-class --> object
+		String commonType = inheritanceGraph.getCommonSuperClass(appleName, grapeName);
+		assertEquals(Types.OBJECT_TYPE.getInternalName(), commonType,
+				"Common super-class of Apple/Grape should be Object, since they only share an interface");
+
+		// Types where one is assignable from the other --> the parent type
+		assertEquals(edibleName, inheritanceGraph.getCommonSuperClass(appleName, edibleName));
+		assertEquals(edibleName, inheritanceGraph.getCommonSuperClass(edibleName, grapeName));
+
+		// Compare with bogus --> object
+		commonType = inheritanceGraph.getCommonSuperClass(appleName, UUID.randomUUID().toString());
+		assertEquals(Types.OBJECT_TYPE.getInternalName(), commonType,
+				"Common super-class of two unrelated classes should be Object");
+	}
+
+	@Test
+	void getCommonSuperClassPrefersSharedSuperClassOverSharedInterface() {
+		// Left and Right both implement the interface, but also extend Mid. The verifier would reject calling
+		// a method declared in Root/Mid on a value typed as the interface.
+		String ifaceName = "foo/Iface";
+		String rootName = "foo/Root";
+		String midName = "foo/Mid";
+		String leftName = "foo/Left";
+		String rightName = "foo/Right";
+		BasicJvmClassBundle bundle = new BasicJvmClassBundle();
+		bundle.initialPut(TestClassUtils.createClass(ifaceName, node -> node.access |= Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT));
+		bundle.initialPut(createChildClass(rootName, "java/lang/Object"));
+		bundle.initialPut(createChildClass(midName, rootName));
+		bundle.initialPut(TestClassUtils.createClass(leftName, node -> {
+			node.superName = midName;
+			node.interfaces.add(ifaceName);
+		}));
+		bundle.initialPut(TestClassUtils.createClass(rightName, node -> {
+			node.superName = midName;
+			node.interfaces.add(ifaceName);
+		}));
+		InheritanceGraph localGraph = new InheritanceGraph(TestClassUtils.fromBundle(bundle));
+
+		assertEquals(midName, localGraph.getCommonSuperClass(leftName, rightName));
+		assertEquals(midName, localGraph.getCommonSuperClass(rightName, leftName));
+		assertEquals(rootName, localGraph.getCommonSuperClass(rootName, leftName));
+		assertEquals("java/lang/Object", localGraph.getCommonSuperClass(ifaceName, rootName));
+	}
+
+	@Test
 	void getCommonPrefersClosestSharedExceptionParent() {
 		// Make two exception types, and assert that the common type is the closest shared parent, not just Throwable.
 		String fooExceptionName = "foo/FooException";

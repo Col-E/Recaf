@@ -185,7 +185,7 @@ public abstract class AbstractAssemblerPipeline<C extends ClassInfo, R extends C
 
 			@Override
 			public String getCommonSuperclass(String type1, String type2) {
-				return inheritanceGraph.getCommon(type1, type2);
+				return inheritanceGraph.getCommonSuperClass(type1, type2);
 			}
 		};
 	}

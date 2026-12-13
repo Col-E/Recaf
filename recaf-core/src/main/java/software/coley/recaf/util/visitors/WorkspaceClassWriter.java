@@ -43,7 +43,7 @@ public class WorkspaceClassWriter extends ClassWriter {
 		if (type1 == null || type2 == null)
 			return "java/lang/Object";
 
-		// Find common parent in workspace
-		return inheritanceGraph.getCommon(type1, type2);
+		// Find common parent class in workspace.
+		return inheritanceGraph.getCommonSuperClass(type1, type2);
 	}
 }
