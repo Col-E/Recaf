@@ -1,6 +1,7 @@
 package software.coley.recaf.config;
 
 import jakarta.annotation.Nonnull;
+import jakarta.annotation.Nullable;
 import software.coley.observables.Observable;
 
 /**
@@ -32,16 +33,16 @@ public interface ConfigValue<T> {
 
 	/**
 	 * @param value
-	 * 		Value to set.
+	 * 		Value to set, or {@code null} for options where {@code null} means <i>"unset"</i>.
 	 */
-	default void setValue(@Nonnull T value) {
+	default void setValue(@Nullable T value) {
 		getObservable().setValue(value);
 	}
 
 	/**
-	 * @return Current value.
+	 * @return Current value, or {@code null} for options where {@code null} means <i>"unset"</i>.
 	 */
-	@Nonnull
+	@Nullable
 	default T getValue() {
 		return getObservable().getValue();
 	}
