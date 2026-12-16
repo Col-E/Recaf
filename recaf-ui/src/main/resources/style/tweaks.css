@@ -58,6 +58,12 @@
     -fx-border-width: 0 0 1px 0;
 }
 
+/* Shows which config page was just selected in the tree */
+.config-page:highlighted > .title,
+.config-page:highlighted > .content {
+    -fx-border-color: -color-accent-emphasis;
+}
+
 /* Indicates a class in the workspace tree has been edited */
 .modified-class-cell {
     -fx-text-fill: rgb(75, 175, 210);

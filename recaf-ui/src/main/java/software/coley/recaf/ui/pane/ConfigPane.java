@@ -7,13 +7,16 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import jakarta.enterprise.context.Dependent;
 import jakarta.inject.Inject;
+import javafx.animation.PauseTransition;
 import javafx.beans.binding.Bindings;
 import javafx.beans.binding.StringBinding;
 import javafx.beans.value.ChangeListener;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
+import javafx.css.PseudoClass;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
+import javafx.scene.Node;
 import javafx.scene.Scene;
 import javafx.scene.control.ComboBox;
 import javafx.scene.control.Label;
@@ -33,6 +36,7 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.stage.Window;
 import javafx.stage.WindowEvent;
+import javafx.util.Duration;
 import org.kordamp.ikonli.Ikon;
 import org.kordamp.ikonli.carbonicons.CarbonIcons;
 import org.slf4j.Logger;
@@ -77,6 +81,7 @@ import static software.coley.recaf.util.Lang.getBinding;
 @Dependent
 public class ConfigPane extends BorderPane implements ManagedConfigListener {
 	private static final Logger logger = Logging.get(ConfigPane.class);
+	private static final PseudoClass HIGHLIGHTED = PseudoClass.getPseudoClass("highlighted");
 	private final Map<String, ContainerPane> idToPage = new TreeMap<>();
 	private final Map<String, ConfigTreeItem> idToTree = new TreeMap<>();
 	private final Map<String, ConfigContainer> idToContainer = new TreeMap<>();
@@ -92,6 +97,8 @@ public class ConfigPane extends BorderPane implements ManagedConfigListener {
 	private final ConfigComponentManager componentManager;
 	private final ConfigIconManager iconManager;
 	private final ConfigManager configManager;
+	private final PauseTransition highlightTimer = new PauseTransition(Duration.seconds(10));
+	private ContainerPane highlightedPage;
 	private boolean updatingProfileSelection;
 	private boolean profileLifecycleInstalled;
 	private boolean activeProfileInitialized;
@@ -138,10 +145,15 @@ public class ConfigPane extends BorderPane implements ManagedConfigListener {
 			item.setExpanded(true);
 		tree.getSelectionModel().select(pageItem);
 		tree.scrollTo(tree.getRow(pageItem));
+		highlightPage(pageItem);
 		return true;
 	}
 
 	private void initialize() {
+		highlightTimer.setOnFinished(e -> {
+			if (highlightedPage != null)
+				highlightedPage.pseudoClassStateChanged(HIGHLIGHTED, false);
+		});
 		content.setFitToWidth(true);
 		pages.setPadding(new Insets(10));
 		root.setExpanded(true);
@@ -177,14 +189,16 @@ public class ConfigPane extends BorderPane implements ManagedConfigListener {
 			{
 				// Clicking the already selected item does not fire a selection change, but should still scroll to it.
 				setOnMouseClicked(e -> {
-					if (!isEmpty() && isSelected())
-						scrollToPage(getTreeItem());
+					if (!isEmpty() && isSelected()) {
+						scrollToSection(getTreeItem());
+						highlightPage(getTreeItem());
+					}
 				});
 			}
 		});
 		tree.getSelectionModel().selectedItemProperty().addListener((ob, old, cur) -> {
 			if (cur != null)
-				scrollToPage(cur);
+				scrollToSection(cur);
 		});
 		TreeFiltering.install(searchField, tree);
 
@@ -368,47 +382,70 @@ public class ConfigPane extends BorderPane implements ManagedConfigListener {
 	}
 
 	/**
-	 * Show the pages of all visible tree items, in tree order.
+	 * Show the pages of all visible tree items, with a header above the contents of each group.
 	 */
 	private void updatePages() {
-		List<ContainerPane> visiblePages = new ArrayList<>();
-		collectVisiblePages(root, visiblePages);
-		pages.getChildren().setAll(visiblePages);
+		List<Node> sections = new ArrayList<>();
+		collectVisibleSections(root, 0, sections);
+		pages.getChildren().setAll(sections);
 	}
 
-	private void collectVisiblePages(@Nonnull TreeItem<String> item, @Nonnull List<ContainerPane> visiblePages) {
-		for (TreeItem<String> child : item.getChildren()) {
+	private void collectVisibleSections(@Nonnull TreeItem<String> group, int depth, @Nonnull List<Node> sections) {
+		// Pages go before sub-groups, otherwise they would appear to belong to the header of the prior sub-group.
+		List<ConfigTreeItem> subGroups = new ArrayList<>();
+		for (TreeItem<String> child : group.getChildren()) {
 			ContainerPane page = idToPage.get(child.getValue());
 			if (page != null)
-				visiblePages.add(page);
-			else
-				collectVisiblePages(child, visiblePages);
+				sections.add(page);
+			else if (child instanceof ConfigTreeItem subGroup)
+				subGroups.add(subGroup);
+		}
+		for (ConfigTreeItem subGroup : subGroups) {
+			sections.add(subGroup.getHeader(depth));
+			collectVisibleSections(subGroup, depth + 1, sections);
 		}
 	}
 
 	/**
-	 * Scroll to the page of the given tree item. For groups, the first page in the group is used.
+	 * Scroll to the section of the given tree item, which is a page, or the header of a group.
 	 *
 	 * @param item
 	 * 		Tree item to scroll to.
 	 */
-	private void scrollToPage(@Nonnull TreeItem<String> item) {
-		TreeItem<String> pageItem = item.isLeaf() ? item : findFirstVisibleItem(item);
-		if (pageItem == null)
-			return;
-		ContainerPane page = idToPage.get(pageItem.getValue());
-		if (page == null)
+	private void scrollToSection(@Nonnull TreeItem<String> item) {
+		ContainerPane page = idToPage.get(item.getValue());
+		Node section = page;
+		if (page != null)
+			page.setExpanded(true);
+		else if (item instanceof ConfigTreeItem group)
+			section = group.header;
+		if (section == null)
 			return;
 
-		// Layout must be up-to-date for the page position and content height to be accurate.
-		page.setExpanded(true);
+		// Layout must be up-to-date for the section position and content height to be accurate.
 		content.applyCss();
 		content.layout();
 		double scrollableHeight = pages.getHeight() - content.getViewportBounds().getHeight();
 		if (scrollableHeight <= 0)
 			content.setVvalue(0);
 		else
-			content.setVvalue(Math.min(1, page.getBoundsInParent().getMinY() / scrollableHeight));
+			content.setVvalue(Math.min(1, section.getBoundsInParent().getMinY() / scrollableHeight));
+	}
+
+	/**
+	 * Highlight the page of the given tree item for a moment, or until another item is highlighted.
+	 *
+	 * @param item
+	 * 		Tree item of the page to highlight. For groups, only the prior highlight is cleared.
+	 */
+	private void highlightPage(@Nonnull TreeItem<String> item) {
+		if (highlightedPage != null)
+			highlightedPage.pseudoClassStateChanged(HIGHLIGHTED, false);
+		highlightedPage = idToPage.get(item.getValue());
+		if (highlightedPage != null) {
+			highlightedPage.pseudoClassStateChanged(HIGHLIGHTED, true);
+			highlightTimer.playFromStart();
+		}
 	}
 
 	private void selectFirstVisibleItem() {
@@ -627,7 +664,7 @@ public class ConfigPane extends BorderPane implements ManagedConfigListener {
 		private ContainerPane(@Nonnull ConfigContainer container) {
 			// Title
 			textProperty().bind(getBinding(container.getGroupAndId()));
-			getStyleClass().add(Styles.DENSE);
+			getStyleClass().addAll(Styles.DENSE, "config-page");
 			setAnimated(false);
 
 			// Specific decompiler implementations have many options that most users do not need to see.
@@ -675,6 +712,7 @@ public class ConfigPane extends BorderPane implements ManagedConfigListener {
 		private final String translationKey;
 		private final String textFallback;
 		private final Ikon icon;
+		private Label header;
 
 		private ConfigTreeItem(@Nonnull String value, @Nullable String translationKey,
 		                       @Nonnull String textFallback, @Nullable Ikon icon) {
@@ -689,6 +727,26 @@ public class ConfigPane extends BorderPane implements ManagedConfigListener {
 			if (translationKey != null && Lang.has(translationKey))
 				return Lang.getBinding(translationKey);
 			return null;
+		}
+
+		/**
+		 * @param depth
+		 * 		Depth of the group, where {@code 0} is a top-level group.
+		 *
+		 * @return Header to show above the pages of this group.
+		 */
+		@Nonnull
+		private Label getHeader(int depth) {
+			if (header == null) {
+				StringBinding binding = getTextBinding();
+				header = binding != null ? new BoundLabel(binding) : new Label(textFallback);
+				header.getStyleClass().add(switch (depth) {
+					case 0 -> Styles.TITLE_2;
+					case 1 -> Styles.TITLE_3;
+					default -> Styles.TITLE_4;
+				});
+			}
+			return header;
 		}
 
 		@Nonnull

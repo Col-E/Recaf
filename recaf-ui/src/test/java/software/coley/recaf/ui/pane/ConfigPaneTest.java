@@ -1,11 +1,13 @@
 package software.coley.recaf.ui.pane;
 
 import jakarta.annotation.Nonnull;
+import javafx.css.PseudoClass;
 import javafx.geometry.Bounds;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.Scene;
 import javafx.scene.control.Label;
+import javafx.scene.control.Labeled;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.TitledPane;
 import org.junit.jupiter.api.BeforeAll;
@@ -26,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Consumer;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -81,6 +84,43 @@ class ConfigPaneTest extends BaseFxTest {
 			assertTrue(pageTop >= viewport.getMinY() && pageTop < viewport.getMaxY(),
 					"Section title should be visible in the viewport");
 		});
+	}
+
+	@Test
+	void testPagesAreBelowTheHeaderOfTheirGroup() {
+		onConfigPane(pane -> {
+			TitledPane page = findPage(pane, DECOMPILER_CONFIG);
+			List<String> sections = page.getParent().getChildrenUnmodifiable().stream()
+					.map(node -> ((Labeled) node).getText())
+					.toList();
+			int header = sections.indexOf(Lang.getBinding(SERVICE_DECOMPILE).get());
+			assertTrue(header >= 0, "Group should have a header");
+			assertEquals(List.of(
+					page.getText(),
+					Lang.getBinding(SERVICE_DECOMPILE_IMPL).get(),
+					findPage(pane, DECOMPILER_IMPL_CONFIG).getText()
+			), sections.subList(header + 1, header + 4));
+		});
+	}
+
+	@Test
+	void testOnlyTheLastSelectedPageIsHighlighted() {
+		onConfigPane(pane -> {
+			TitledPane first = findPage(pane, DECOMPILER_CONFIG);
+			TitledPane second = findPage(pane, DECOMPILER_IMPL_CONFIG);
+			assertFalse(isHighlighted(first), "Initial selection should not be highlighted");
+
+			pane.selectPage(DECOMPILER_CONFIG);
+			assertTrue(isHighlighted(first));
+
+			pane.selectPage(DECOMPILER_IMPL_CONFIG);
+			assertFalse(isHighlighted(first));
+			assertTrue(isHighlighted(second));
+		});
+	}
+
+	private static boolean isHighlighted(@Nonnull Node node) {
+		return node.getPseudoClassStates().contains(PseudoClass.getPseudoClass("highlighted"));
 	}
 
 	@Nonnull
