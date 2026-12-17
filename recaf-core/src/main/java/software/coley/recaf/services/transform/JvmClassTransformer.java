@@ -17,7 +17,7 @@ import software.coley.recaf.workspace.model.resource.WorkspaceResource;
  */
 public interface JvmClassTransformer extends ClassTransformer {
 	/**
-	 * Used to do any workspace-scope setup actions before transformations occur.
+	 * Used to do any workspace-scope setup actions once before transformations occur.
 	 *
 	 * @param context
 	 * 		Transformation context for access to other transformers and recording class changes.
@@ -29,6 +29,23 @@ public interface JvmClassTransformer extends ClassTransformer {
 	 * 		This will prevent any transformations from occurring.
 	 */
 	default void setup(@Nonnull JvmTransformerContext context, @Nonnull Workspace workspace) throws TransformationException {}
+
+	/**
+	 * Used to do any workspace-scope setup actions at the start of each pass before transformations occur.
+	 *
+	 * @param context
+	 * 		Transformation context for access to other transformers and recording class changes.
+	 * @param workspace
+	 * 		Workspace containing classes to transform.
+	 * @param resource
+	 * 		Resource containing the classes being transformed.
+	 *
+	 * @throws TransformationException
+	 * 		When the pass cannot begin for any reason.
+	 * 		This will abort the transformation.
+	 */
+	default void setupPass(@Nonnull JvmTransformerContext context, @Nonnull Workspace workspace,
+	                       @Nonnull WorkspaceResource resource) throws TransformationException {}
 
 	/**
 	 * Implementations can {@link #dependencies() depend on other transformers} and access them

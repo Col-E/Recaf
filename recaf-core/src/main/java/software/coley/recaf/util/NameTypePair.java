@@ -11,6 +11,9 @@ import software.coley.recaf.info.member.MethodMember;
  * 		Element name.
  * @param type
  * 		Element type.
+ *
+ * @author Matt Coley
+ * @see NameDescOwner
  */
 public record NameTypePair(@Nonnull String name, @Nonnull String type) {
 	/**

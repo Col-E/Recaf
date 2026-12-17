@@ -40,6 +40,7 @@ import software.coley.recaf.workspace.model.resource.WorkspaceResource;
 
 import java.util.Arrays;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -56,6 +57,7 @@ public class JvmTransformerContext extends AbstractTransformerContext<JvmClassTr
 	private final AggregatedMappings mappings;
 	private final Map<String, JvmClassData> classData = new ConcurrentHashMap<>();
 	private final Set<String> recomputeFrameClasses = ConcurrentHashMap.newKeySet();
+	private final ThreadLocal<Set<String>> classesChanged = ThreadLocal.withInitial(HashSet::new);
 	private Supplier<GetFieldLookup> getFieldLookupSupplier = () -> null;
 	private Supplier<GetStaticLookup> getStaticLookupSupplier = BasicGetStaticLookup::new;
 	private Supplier<InvokeVirtualLookup> invokeVirtualLookupSupplier = BasicInvokeVirtualLookup::new;
@@ -111,6 +113,21 @@ public class JvmTransformerContext extends AbstractTransformerContext<JvmClassTr
 		// We will use aggregated mappings for the reverse-mapping utility it offers.
 		// Some transformers that aim to provide mappings will find this very handy.
 		mappings = new AggregatedMappings(workspace);
+	}
+
+	@Override
+	protected void resetTransformerTracking() {
+		super.resetTransformerTracking();
+		classesChanged.get().clear();
+	}
+
+	/**
+	 * @return Names of classes the current transformer recorded changes to on the calling thread
+	 * since the last {@link #resetTransformerTracking()}.
+	 */
+	@Nonnull
+	protected Set<String> getClassesChangedByTransformer() {
+		return classesChanged.get();
 	}
 
 	/**
@@ -396,6 +413,7 @@ public class JvmTransformerContext extends AbstractTransformerContext<JvmClassTr
 	 */
 	public void setNode(@Nonnull JvmClassBundle bundle, @Nonnull JvmClassInfo info, @Nonnull ClassNode node) {
 		recordDidWork();
+		classesChanged.get().add(info.getName());
 		getJvmClassData(bundle, info).setNode(node);
 	}
 
@@ -414,6 +432,7 @@ public class JvmTransformerContext extends AbstractTransformerContext<JvmClassTr
 	 */
 	public void setBytecode(@Nonnull JvmClassBundle bundle, @Nonnull JvmClassInfo info, @Nonnull byte[] bytecode) {
 		recordDidWork();
+		classesChanged.get().add(info.getName());
 		getJvmClassData(bundle, info).setBytecode(bytecode);
 	}
 

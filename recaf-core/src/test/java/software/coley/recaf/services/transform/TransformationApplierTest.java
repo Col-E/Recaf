@@ -22,6 +22,7 @@ import software.coley.recaf.workspace.model.resource.WorkspaceResource;
 
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -262,6 +263,27 @@ class TransformationApplierTest extends TestBase {
 
 		// The terminal phase's output commits on apply().
 		result.apply();
+	}
+
+	@Test
+	void passSetupRunsBeforeClassesAndCountsAsWork() throws Exception {
+		Workspace hookWorkspace = freshWorkspace();
+		PassSetupTransformer transformer = new PassSetupTransformer();
+		Map<Class<? extends JvmClassTransformer>, Supplier<JvmClassTransformer>> map = new IdentityHashMap<>();
+		map.put(PassSetupTransformer.class, () -> transformer);
+		TransformationApplier applier = newApplier(hookWorkspace, new TransformationManager(map));
+		applier.setMaxPasses(5);
+
+		// The setupPass() method is called once per pass.
+		JvmTransformResult result = applier.transformJvm(List.of(PassSetupTransformer.class));
+		assertEquals(List.of("begin", "transform", "begin", "transform"), transformer.events);
+
+		// Every class should have been modified by the transformer, since it adds a field to every class.
+		Collection<ClassPathNode> modified = result.getModifiedClassesPerTransformer().get(PassSetupTransformer.class);
+		assertNotNull(modified);
+		assertEquals(HELLO_WORLD, modified.iterator().next().getValue().getName());
+		result.apply();
+		assertNotNull(currentHelloWorld(hookWorkspace).getDeclaredField(PassSetupTransformer.FIELD_NAME, "I"));
 	}
 
 	@Test
@@ -582,6 +604,34 @@ class TransformationApplierTest extends TestBase {
 		@Override
 		public String identifier() {
 			return "converging";
+		}
+	}
+
+	/**
+	 * Transformer that does all of its work when a pass begins, and records the order of its calls.
+	 */
+	static class PassSetupTransformer implements JvmClassTransformer {
+		static final String FIELD_NAME = "passSetupMarker";
+		private final List<String> events = Collections.synchronizedList(new ArrayList<>());
+
+		@Override
+		public void setupPass(@Nonnull JvmTransformerContext context, @Nonnull Workspace workspace,
+		                      @Nonnull WorkspaceResource resource) {
+			events.add("begin");
+			resource.jvmAllClassBundleStreamRecursive().forEach(bundle -> bundle.forEach(info -> addField(context, bundle, info, FIELD_NAME)));
+		}
+
+		@Override
+		public void transform(@Nonnull JvmTransformerContext context, @Nonnull Workspace workspace,
+		                      @Nonnull WorkspaceResource resource, @Nonnull JvmClassBundle bundle,
+		                      @Nonnull JvmClassInfo initialClassState) {
+			events.add("transform");
+		}
+
+		@Nonnull
+		@Override
+		public String identifier() {
+			return "pass-setup";
 		}
 	}
 

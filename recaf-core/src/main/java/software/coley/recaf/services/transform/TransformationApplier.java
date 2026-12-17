@@ -279,6 +279,27 @@ public class TransformationApplier {
 					AtomicBoolean transformerWorkDone = new AtomicBoolean(false);
 					final int currentPass = pass;
 
+					// Let the transformer prepare for the pass before any class is visited.
+					context.resetTransformerTracking();
+					try {
+						transformer.setupPass(context, workspace, resource);
+					} catch (Throwable t) {
+						String message = "Transformer '" + transformer.identifier() + "' failed beginning pass " + pass;
+						logger.error(message, t);
+						throw new TransformationException(message, t);
+					}
+					if (context.didTransformerDoWork()) {
+						anyWorkDone.set(true);
+						transformerWorkDone.set(true);
+						Set<String> changed = context.getClassesChangedByTransformer();
+						for (JvmClassTarget target : targets) {
+							if (changed.contains(target.classInfo().getName())) {
+								recordModified(transformerToModifiedClasses, transformer, target);
+								feedback.onTransformed(workspace, resource, target.bundle(), target.classInfo(), transformer, pass);
+							}
+						}
+					}
+
 					// Transformers run in parallel across every class in the selected resource.
 					List<Callable<Void>> tasks = new ArrayList<>(targets.size());
 					for (JvmClassTarget target : targets)
@@ -303,16 +324,7 @@ public class TransformationApplier {
 									// Transformer modified this class, record the interaction.
 									anyWorkDone.set(true);
 									transformerWorkDone.set(true);
-									Collection<ClassPathNode> paths = transformerToModifiedClasses.computeIfAbsent(transformer.getClass(),
-											t -> Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>())));
-
-									// Only keep one path (since we may have repeated passes)
-									synchronized (paths) {
-										if (paths.stream().noneMatch(p -> p.getValue().getName().equals(cls.getName()))) {
-											ClassPathNode path = bundlePathNode.child(cls.getPackageName()).child(cls);
-											paths.add(path);
-										}
-									}
+									recordModified(transformerToModifiedClasses, transformer, target);
 									feedback.onTransformed(workspace, resource, bundle, cls, transformer, currentPass);
 								} else {
 									feedback.onTransformedWithoutWork(workspace, resource, bundle, cls, transformer, currentPass);
@@ -437,6 +449,29 @@ public class TransformationApplier {
 			}
 		};
 		return new JvmPhaseRun(result, finalPass, status);
+	}
+
+	/**
+	 * Associates a transformer with the classes it modified.
+	 *
+	 * @param transformerToModifiedClasses
+	 * 		Record of classes modified by each transformer.
+	 * @param transformer
+	 * 		Transformer that modified the class.
+	 * @param target
+	 * 		Class that was modified.
+	 */
+	private static void recordModified(@Nonnull Map<Class<? extends JvmClassTransformer>, Collection<ClassPathNode>> transformerToModifiedClasses,
+	                                   @Nonnull JvmClassTransformer transformer, @Nonnull JvmClassTarget target) {
+		JvmClassInfo cls = target.classInfo();
+		Collection<ClassPathNode> paths = transformerToModifiedClasses.computeIfAbsent(transformer.getClass(),
+				t -> Collections.synchronizedSet(Collections.newSetFromMap(new IdentityHashMap<>())));
+
+		// Only keep one path (since we may have repeated passes)
+		synchronized (paths) {
+			if (paths.stream().noneMatch(p -> p.getValue().getName().equals(cls.getName())))
+				paths.add(target.bundlePath().child(cls.getPackageName()).child(cls));
+		}
 	}
 
 	@Nonnull

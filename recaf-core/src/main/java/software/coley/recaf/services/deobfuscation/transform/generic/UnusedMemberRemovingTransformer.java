@@ -25,6 +25,7 @@ import software.coley.recaf.services.transform.JvmClassTransformer;
 import software.coley.recaf.services.transform.JvmTransformerContext;
 import software.coley.recaf.services.transform.TransformationException;
 import software.coley.recaf.services.transform.TransformationParameter;
+import software.coley.recaf.util.NameDescOwner;
 import software.coley.recaf.util.NameTypePair;
 import software.coley.recaf.workspace.model.Workspace;
 import software.coley.recaf.workspace.model.bundle.JvmClassBundle;
@@ -66,7 +67,6 @@ public class UnusedMemberRemovingTransformer implements JvmClassTransformer {
 			new TransformationParameter<>(KEY_RESPECT_REFLECTION, boolean.class, DEFAULT_RESPECT_REFLECTION);
 
 	private final InheritanceGraphService graphService;
-	private final Set<String> visitedThisPass = new HashSet<>();
 	private InheritanceGraph inheritanceGraph;
 	private Removals removals;
 
@@ -78,8 +78,18 @@ public class UnusedMemberRemovingTransformer implements JvmClassTransformer {
 	@Override
 	public void setup(@Nonnull JvmTransformerContext context, @Nonnull Workspace workspace) {
 		inheritanceGraph = graphService.getOrCreateInheritanceGraph(workspace);
-		visitedThisPass.clear();
 		removals = null;
+	}
+
+	@Override
+	public void setupPass(@Nonnull JvmTransformerContext context, @Nonnull Workspace workspace,
+	                      @Nonnull WorkspaceResource resource) {
+		// The analysis is expensive, so it runs once per pass.
+		// Other transformers may have changed what is referenced since the last pass, so it cannot be reused between passes.
+		boolean respectReflection = context.getParameters().getBoolean(KEY_RESPECT_REFLECTION, DEFAULT_RESPECT_REFLECTION);
+		List<ClassNode> nodes = new ArrayList<>();
+		resource.jvmAllClassBundleStreamRecursive().forEach(bundle -> bundle.forEach(info -> nodes.add(context.getNode(bundle, info))));
+		removals = new Analysis(inheritanceGraph, respectReflection, nodes).run();
 	}
 
 	@Override
@@ -87,50 +97,17 @@ public class UnusedMemberRemovingTransformer implements JvmClassTransformer {
 	                      @Nonnull WorkspaceResource resource, @Nonnull JvmClassBundle bundle,
 	                      @Nonnull JvmClassInfo initialClassState) throws TransformationException {
 		String className = initialClassState.getName();
-		Removals removals = getRemovals(context, resource, className);
 		if (removals.isEmpty())
 			return;
 
 		// Each class only removes its own members, so classes skipped by the feedback predicate stay untouched.
 		ClassNode node = context.getNode(bundle, initialClassState);
 		boolean methodsRemoved = node.methods.removeIf(method ->
-				removals.methods().contains(new MemberKey(className, method.name, method.desc)));
+				removals.methods().contains(NameDescOwner.of(className, method)));
 		boolean fieldsRemoved = node.fields.removeIf(field ->
-				removals.fields().contains(new MemberKey(className, field.name, field.desc)));
+				removals.fields().contains(NameDescOwner.of(className, field)));
 		if (methodsRemoved || fieldsRemoved)
 			context.setNode(bundle, initialClassState, node);
-	}
-
-	/**
-	 * @param context
-	 * 		Transformation context to read current class states from.
-	 * @param resource
-	 * 		Resource to analyze.
-	 * @param className
-	 * 		Name of the class currently being transformed.
-	 *
-	 * @return Members to remove in the current pass.
-	 */
-	@Nonnull
-	private synchronized Removals getRemovals(@Nonnull JvmTransformerContext context, @Nonnull WorkspaceResource resource,
-	                                          @Nonnull String className) {
-		// If we're seeing the same class again, then we are in a new pass and need to reset the analysis state.
-		if (!visitedThisPass.add(className)) {
-			visitedThisPass.clear();
-			visitedThisPass.add(className);
-			removals = null;
-		}
-
-		// If we haven't run the analysis yet, do so now.
-		// The analysis is expensive, so we only want to do it once per pass.
-		if (removals == null) {
-			boolean respectReflection = context.getParameters().getBoolean(KEY_RESPECT_REFLECTION, DEFAULT_RESPECT_REFLECTION);
-
-			List<ClassNode> nodes = new ArrayList<>();
-			resource.jvmAllClassBundleStreamRecursive().forEach(bundle -> bundle.forEach(info -> nodes.add(context.getNode(bundle, info))));
-			removals = new Analysis(inheritanceGraph, respectReflection, nodes).run();
-		}
-		return removals;
 	}
 
 	@Nonnull
@@ -185,13 +162,13 @@ public class UnusedMemberRemovingTransformer implements JvmClassTransformer {
 
 		// Candidates indexed by name and descriptor, since references name the member through some owner
 		// that may only inherit the declaration.
-		private final Map<NameTypePair, List<MemberKey>> methodCandidates = new HashMap<>();
-		private final Map<NameTypePair, List<MemberKey>> fieldCandidates = new HashMap<>();
+		private final Map<NameTypePair, List<NameDescOwner>> methodCandidates = new HashMap<>();
+		private final Map<NameTypePair, List<NameDescOwner>> fieldCandidates = new HashMap<>();
 
 		// Class versions of the same name (multi-release jars) share keys, so one key can have several bodies.
-		private final Map<MemberKey, List<MethodNode>> candidateBodies = new HashMap<>();
-		private final Set<MemberKey> liveMethods = new HashSet<>();
-		private final Set<MemberKey> liveFields = new HashSet<>();
+		private final Map<NameDescOwner, List<MethodNode>> candidateBodies = new HashMap<>();
+		private final Set<NameDescOwner> liveMethods = new HashSet<>();
+		private final Set<NameDescOwner> liveFields = new HashSet<>();
 		private final Deque<MethodNode> worklist = new ArrayDeque<>();
 
 		private Analysis(@Nonnull InheritanceGraph graph, boolean respectReflection, @Nonnull List<ClassNode> nodes) {
@@ -217,7 +194,7 @@ public class UnusedMemberRemovingTransformer implements JvmClassTransformer {
 				if (node.outerMethod != null)
 					markMethod(node.outerClass, node.outerMethod, node.outerMethodDesc);
 				for (MethodNode method : node.methods)
-					if (!isCandidateKey(methodCandidates, new MemberKey(node.name, method.name, method.desc)))
+					if (!isCandidateKey(methodCandidates, NameDescOwner.of(node.name, method)))
 						scan(method);
 			}
 
@@ -238,10 +215,10 @@ public class UnusedMemberRemovingTransformer implements JvmClassTransformer {
 		 * @return Candidates that were never reached.
 		 */
 		@Nonnull
-		private static Set<MemberKey> unreached(@Nonnull Map<NameTypePair, List<MemberKey>> candidates, @Nonnull Set<MemberKey> live) {
-			Set<MemberKey> dead = new HashSet<>();
-			for (List<MemberKey> keys : candidates.values())
-				for (MemberKey key : keys)
+		private static Set<NameDescOwner> unreached(@Nonnull Map<NameTypePair, List<NameDescOwner>> candidates, @Nonnull Set<NameDescOwner> live) {
+			Set<NameDescOwner> dead = new HashSet<>();
+			for (List<NameDescOwner> keys : candidates.values())
+				for (NameDescOwner key : keys)
 					if (!live.contains(key))
 						dead.add(key);
 			return dead;
@@ -256,11 +233,11 @@ public class UnusedMemberRemovingTransformer implements JvmClassTransformer {
 		 */
 		private void collectCandidates(@Nonnull Set<String> reflectiveNames) {
 			// A key shared with a non-candidate in another version of the class must stay.
-			Set<MemberKey> blockedMethods = new HashSet<>();
-			Set<MemberKey> blockedFields = new HashSet<>();
+			Set<NameDescOwner> blockedMethods = new HashSet<>();
+			Set<NameDescOwner> blockedFields = new HashSet<>();
 			for (ClassNode node : nodes) {
 				for (MethodNode method : node.methods) {
-					MemberKey key = new MemberKey(node.name, method.name, method.desc);
+					NameDescOwner key = NameDescOwner.of(node.name, method);
 					if (!isCandidate(method) || reflectiveNames.contains(method.name)) {
 						blockedMethods.add(key);
 						continue;
@@ -269,7 +246,7 @@ public class UnusedMemberRemovingTransformer implements JvmClassTransformer {
 					candidateBodies.computeIfAbsent(key, k -> new ArrayList<>()).add(method);
 				}
 				for (FieldNode field : node.fields) {
-					MemberKey key = new MemberKey(node.name, field.name, field.desc);
+					NameDescOwner key = NameDescOwner.of(node.name, field);
 					if (!isCandidate(field) || reflectiveNames.contains(field.name))
 						blockedFields.add(key);
 					else
@@ -341,13 +318,13 @@ public class UnusedMemberRemovingTransformer implements JvmClassTransformer {
 			return collection != null && !collection.isEmpty();
 		}
 
-		private static void dropBlocked(@Nonnull Map<NameTypePair, List<MemberKey>> candidates, @Nonnull Set<MemberKey> blocked) {
+		private static void dropBlocked(@Nonnull Map<NameTypePair, List<NameDescOwner>> candidates, @Nonnull Set<NameDescOwner> blocked) {
 			candidates.values().forEach(keys -> keys.removeIf(blocked::contains));
 			candidates.values().removeIf(List::isEmpty);
 		}
 
-		private static boolean isCandidateKey(@Nonnull Map<NameTypePair, List<MemberKey>> candidates, @Nonnull MemberKey key) {
-			List<MemberKey> keys = candidates.get(new NameTypePair(key.name(), key.desc()));
+		private static boolean isCandidateKey(@Nonnull Map<NameTypePair, List<NameDescOwner>> candidates, @Nonnull NameDescOwner key) {
+			List<NameDescOwner> keys = candidates.get(new NameTypePair(key.name(), key.desc()));
 			return keys != null && keys.contains(key);
 		}
 
@@ -445,10 +422,10 @@ public class UnusedMemberRemovingTransformer implements JvmClassTransformer {
 		 * 		Method descriptor.
 		 */
 		private void markMethod(@Nonnull String owner, @Nonnull String name, @Nonnull String desc) {
-			List<MemberKey> keys = methodCandidates.get(new NameTypePair(name, desc));
+			List<NameDescOwner> keys = methodCandidates.get(new NameTypePair(name, desc));
 			if (keys == null)
 				return;
-			for (MemberKey key : keys) {
+			for (NameDescOwner key : keys) {
 				if (isDeclaredOrInherited(key.owner(), owner) && liveMethods.add(key))
 					worklist.addAll(candidateBodies.get(key));
 			}
@@ -465,10 +442,10 @@ public class UnusedMemberRemovingTransformer implements JvmClassTransformer {
 		 * 		Field descriptor.
 		 */
 		private void markField(@Nonnull String owner, @Nonnull String name, @Nonnull String desc) {
-			List<MemberKey> keys = fieldCandidates.get(new NameTypePair(name, desc));
+			List<NameDescOwner> keys = fieldCandidates.get(new NameTypePair(name, desc));
 			if (keys == null)
 				return;
-			for (MemberKey key : keys)
+			for (NameDescOwner key : keys)
 				if (isDeclaredOrInherited(key.owner(), owner))
 					liveFields.add(key);
 		}
@@ -488,22 +465,12 @@ public class UnusedMemberRemovingTransformer implements JvmClassTransformer {
 	}
 
 	/**
-	 * @param owner
-	 * 		Name of the declaring class.
-	 * @param name
-	 * 		Member name.
-	 * @param desc
-	 * 		Member descriptor.
-	 */
-	private record MemberKey(@Nonnull String owner, @Nonnull String name, @Nonnull String desc) {}
-
-	/**
 	 * @param methods
 	 * 		Methods to remove.
 	 * @param fields
 	 * 		Fields to remove.
 	 */
-	private record Removals(@Nonnull Set<MemberKey> methods, @Nonnull Set<MemberKey> fields) {
+	private record Removals(@Nonnull Set<NameDescOwner> methods, @Nonnull Set<NameDescOwner> fields) {
 		private boolean isEmpty() {
 			return methods.isEmpty() && fields.isEmpty();
 		}
