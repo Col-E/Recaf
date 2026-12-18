@@ -18,6 +18,23 @@ public class ErrorDialogs {
 	 * 		Header text.
 	 * @param content
 	 * 		Content text.
+	 */
+	public static void show(String title, String header, String content) {
+		FxThreadUtil.run(() -> {
+			Alert alert = alert(title, header, content);
+			Stage stage = (Stage) alert.getDialogPane().getScene().getWindow();
+			stage.getIcons().add(Icons.getImage(Icons.LOGO));
+			alert.showAndWait();
+		});
+	}
+
+	/**
+	 * @param title
+	 * 		Title text.
+	 * @param header
+	 * 		Header text.
+	 * @param content
+	 * 		Content text.
 	 * @param t
 	 * 		The error to display.
 	 */

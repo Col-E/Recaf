@@ -152,6 +152,7 @@ public class BasicClassContextMenuProviderFactory extends AbstractContextMenuPro
 			edit.item("menu.edit.assemble.class", EDIT, Unchecked.runnable(() ->
 					actions.openAssembler(PathNodes.classPath(workspace, resource, bundle, info))
 			));
+			edit.infoItem("menu.edit.replace-class", DOCUMENT_IMPORT, actions::replaceClass);
 			edit.infoItem("menu.edit.add.field", ADD_ALT, actions::addClassField);
 			edit.infoItem("menu.edit.add.method", ADD_ALT, actions::addClassMethod);
 			edit.infoItem("menu.edit.override.method", HEALTH_CROSS, actions::overrideClassMethod);

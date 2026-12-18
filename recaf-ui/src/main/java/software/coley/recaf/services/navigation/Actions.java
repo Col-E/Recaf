@@ -17,6 +17,7 @@ import javafx.scene.control.Menu;
 import javafx.scene.control.MenuItem;
 import javafx.scene.control.Tab;
 import javafx.scene.input.KeyEvent;
+import javafx.stage.FileChooser;
 import javafx.stage.Stage;
 import org.kordamp.ikonli.Ikon;
 import org.kordamp.ikonli.carbonicons.CarbonIcons;
@@ -66,7 +67,9 @@ import software.coley.recaf.services.mapping.MappingApplierService;
 import software.coley.recaf.services.mapping.MappingResults;
 import software.coley.recaf.services.window.WindowFactory;
 import software.coley.recaf.services.workspace.WorkspaceManager;
+import software.coley.recaf.services.workspace.io.InfoImporter;
 import software.coley.recaf.ui.config.KeybindingConfig;
+import software.coley.recaf.ui.config.RecentFilesConfig;
 import software.coley.recaf.ui.control.FontIconView;
 import software.coley.recaf.ui.control.graph.MethodCallGraphTreesPane;
 import software.coley.recaf.ui.control.popup.AddMemberPopup;
@@ -102,11 +105,14 @@ import software.coley.recaf.ui.pane.search.StringSearchPane;
 import software.coley.recaf.ui.pane.search.StringTablePane;
 import software.coley.recaf.util.Animations;
 import software.coley.recaf.util.ClipboardUtil;
+import software.coley.recaf.util.ErrorDialogs;
 import software.coley.recaf.util.EscapeUtil;
+import software.coley.recaf.util.FileChooserBuilder;
 import software.coley.recaf.util.FxThreadUtil;
 import software.coley.recaf.util.Icons;
 import software.coley.recaf.util.Lang;
 import software.coley.recaf.util.StringUtil;
+import software.coley.recaf.util.io.ByteSources;
 import software.coley.recaf.util.visitors.ClassAnnotationRemovingVisitor;
 import software.coley.recaf.util.visitors.FieldAnnotationRemovingVisitor;
 import software.coley.recaf.util.visitors.FieldPredicate;
@@ -130,6 +136,8 @@ import software.coley.recaf.workspace.model.bundle.JvmClassBundle;
 import software.coley.recaf.workspace.model.resource.WorkspaceResource;
 import software.coley.recaf.workspace.model.resource.WorkspaceResourceBuilder;
 
+import java.io.File;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -163,6 +171,7 @@ public class Actions implements Service {
 	private final IconProviderService iconService;
 	private final CellConfigurationService cellConfigurationService;
 	private final PathExportingManager pathExportingManager;
+	private final InfoImporter infoImporter;
 	private final MappingApplierService mappingApplierService;
 	private final InheritanceGraphService inheritanceGraphService;
 	private final Instance<JvmClassPane> jvmPaneProvider;
@@ -184,6 +193,7 @@ public class Actions implements Service {
 	private final Instance<MemberDeclarationSearchPane> memberDeclarationSearchPaneProvider;
 	private final Instance<InstructionSearchPane> instructionSearchPaneProvider;
 	private final KeybindingConfig keybindingConfig;
+	private final RecentFilesConfig recentFilesConfig;
 	private final ActionsConfig config;
 
 	@Inject
@@ -197,6 +207,7 @@ public class Actions implements Service {
 	               @Nonnull IconProviderService iconService,
 	               @Nonnull CellConfigurationService cellConfigurationService,
 	               @Nonnull PathExportingManager pathExportingManager,
+	               @Nonnull InfoImporter infoImporter,
 	               @Nonnull MappingApplierService mappingApplierService,
 	               @Nonnull InheritanceGraphService inheritanceGraphService,
 	               @Nonnull Instance<MappingApplier> applierProvider,
@@ -217,7 +228,8 @@ public class Actions implements Service {
 	               @Nonnull Instance<ClassReferenceSearchPane> classReferenceSearchPaneProvider,
 	               @Nonnull Instance<MemberReferenceSearchPane> memberReferenceSearchPaneProvider,
 	               @Nonnull Instance<MemberDeclarationSearchPane> memberDeclarationSearchPaneProvider,
-	               @Nonnull Instance<InstructionSearchPane> instructionSearchPaneProvider) {
+	               @Nonnull Instance<InstructionSearchPane> instructionSearchPaneProvider,
+	               @Nonnull RecentFilesConfig recentFilesConfig) {
 		this.config = config;
 		this.keybindingConfig = keybindingConfig;
 		this.workspaceManager = workspaceManager;
@@ -228,6 +240,7 @@ public class Actions implements Service {
 		this.iconService = iconService;
 		this.cellConfigurationService = cellConfigurationService;
 		this.pathExportingManager = pathExportingManager;
+		this.infoImporter = infoImporter;
 		this.mappingApplierService = mappingApplierService;
 		this.inheritanceGraphService = inheritanceGraphService;
 		this.jvmPaneProvider = jvmPaneProvider;
@@ -248,6 +261,7 @@ public class Actions implements Service {
 		this.memberReferenceSearchPaneProvider = memberReferenceSearchPaneProvider;
 		this.memberDeclarationSearchPaneProvider = memberDeclarationSearchPaneProvider;
 		this.instructionSearchPaneProvider = instructionSearchPaneProvider;
+		this.recentFilesConfig = recentFilesConfig;
 	}
 
 	/**
@@ -1831,6 +1845,92 @@ public class Actions implements Service {
 	                        @Nonnull JvmClassBundle bundle,
 	                        @Nonnull JvmClassInfo info) {
 		pathExportingManager.export(info);
+	}
+
+	/**
+	 * Prompts the user to select a class file to replace the given class with.
+	 *
+	 * @param workspace
+	 * 		Containing workspace.
+	 * @param resource
+	 * 		Containing resource.
+	 * @param bundle
+	 * 		Containing bundle.
+	 * @param info
+	 * 		Class to replace.
+	 */
+	public void replaceClass(@Nonnull Workspace workspace,
+	                         @Nonnull WorkspaceResource resource,
+	                         @Nonnull JvmClassBundle bundle,
+	                         @Nonnull JvmClassInfo info) {
+		var lastImportDir = recentFilesConfig.getLastClassImportDirectory();
+		File lastImportDirFile = lastImportDir.unboxingMap(File::new);
+		FileChooser chooser = new FileChooserBuilder()
+				.setInitialFileName(StringUtil.shortenPath(info.getName()) + ".class")
+				.setInitialDirectory(lastImportDirFile)
+				.setFileExtensionFilter("Java Class", "*.class")
+				.setTitle(Lang.get("menu.edit.replace-class"))
+				.build();
+		File selectedFile = chooser.showOpenDialog(null);
+		if (selectedFile == null)
+			return;
+		if (selectedFile.getParent() != null)
+			lastImportDir.setValue(selectedFile.getParent());
+
+		try {
+			Info replacement = infoImporter.readInfo(selectedFile.getName(), ByteSources.forPath(selectedFile.toPath()));
+			ReplacementValidation validation = validateReplacementClass(info.getName(), replacement);
+			if (validation == ReplacementValidation.NOT_A_CLASS) {
+				ErrorDialogs.show(
+						Lang.get("dialog.error.replaceclass.title"),
+						Lang.get("dialog.error.replaceclass.invalid-header"),
+						Lang.get("dialog.error.replaceclass.invalid-content"));
+				return;
+			}
+			if (validation == ReplacementValidation.NAME_MISMATCH) {
+				ErrorDialogs.show(
+						Lang.get("dialog.error.replaceclass.title"),
+						Lang.get("dialog.error.replaceclass.mismatch-header"),
+						String.format(Lang.get("dialog.error.replaceclass.mismatch-content"),
+								info.getName(), replacement.getName()));
+				return;
+			}
+			bundle.put((JvmClassInfo) replacement);
+		} catch (IOException | RuntimeException ex) {
+			logger.error("Failed to replace class '{}' from file '{}'", info.getName(), selectedFile, ex);
+			ErrorDialogs.show(getBinding("dialog.error.replaceclass.title"),
+					getBinding("dialog.error.replaceclass.header"),
+					getBinding("dialog.error.replaceclass.content"),
+					ex);
+		}
+	}
+
+	/**
+	 * Validate a parsed replacement class file against the target class name.
+	 *
+	 * @param expectedName
+	 * 		Expected internal class name.
+	 * @param replacement
+	 * 		Parsed replacement content.
+	 *
+	 * @return Validation outcome.
+	 */
+	@Nonnull
+	static ReplacementValidation validateReplacementClass(@Nonnull String expectedName, @Nonnull Info replacement) {
+		if (!(replacement instanceof JvmClassInfo replacementClass))
+			return ReplacementValidation.NOT_A_CLASS;
+		if (!expectedName.equals(replacementClass.getName()))
+			return ReplacementValidation.NAME_MISMATCH;
+		return ReplacementValidation.VALID;
+	}
+
+	/**
+	 * Outcome of validating a replacement class file.
+	 */
+	enum ReplacementValidation {
+		VALID,
+		NOT_A_CLASS,
+		NAME_MISMATCH
 	}
 
 	/**
