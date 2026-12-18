@@ -14,4 +14,4 @@
 ## 3. 菜单入口与集成验证
 
 - [x] 3.1 在 `BasicClassContextMenuProviderFactory.populateJvmMenu` 的声明节点 Edit 子菜单中添加“替换类文件”菜单项并绑定 `actions::replaceClass`，验证引用节点、Android 类节点及其他菜单分支不出现该入口
-- [ ] 3.2 运行 `./gradlew :recaf-ui:test` 确认现有测试和新增测试全部通过，并手动验证选择有效类文件可替换、取消选择与选择无效/类名不匹配文件时工作区保持不变且出现对应提示
+- [x] 3.2 运行 `./gradlew :recaf-ui:test` 确认现有测试和新增测试全部通过，并手动验证选择有效类文件可替换、取消选择与选择无效/类名不匹配文件时工作区保持不变且出现对应提示
