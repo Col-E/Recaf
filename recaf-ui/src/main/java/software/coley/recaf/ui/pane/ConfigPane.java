@@ -423,13 +423,14 @@ public class ConfigPane extends BorderPane implements ManagedConfigListener {
 			return;
 
 		// Layout must be up-to-date for the section position and content height to be accurate.
+		// The section keeps the padding of the pages above it, so its top border stays visible.
 		content.applyCss();
 		content.layout();
 		double scrollableHeight = pages.getHeight() - content.getViewportBounds().getHeight();
 		if (scrollableHeight <= 0)
 			content.setVvalue(0);
 		else
-			content.setVvalue(Math.min(1, section.getBoundsInParent().getMinY() / scrollableHeight));
+			content.setVvalue(Math.clamp((section.getBoundsInParent().getMinY() - pages.getPadding().getTop()) / scrollableHeight, 0, 1));
 	}
 
 	/**
