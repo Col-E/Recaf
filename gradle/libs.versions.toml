@@ -39,7 +39,7 @@ picocli = "4.7.7"
 pe = "2.2.3"
 procyon = "0.6.0"
 reactfx = { strictly = "2.0-M5" } # won't get updates, dead
-richtextfx = "bb63ddb997" # fork based on 0.11.7 with folding performance improvements
+richtextfx = "0.11.8"
 treemapfx = "1.1.0"
 vineflower = "1.12.0"
 sourcesolver = "1.5.5"
@@ -142,8 +142,7 @@ procyon = { module = "org.bitbucket.mstrobel:procyon-compilertools", version.ref
 
 reactfx = { module = "org.reactfx:reactfx", version.ref = "reactfx" }
 
-# richtextfx = { module = "org.fxmisc.richtext:richtextfx", version.ref = "richtextfx" }
-richtextfx = { module = "com.github.Col-E:RichTextFX", version.ref = "richtextfx" }
+richtextfx = { module = "org.fxmisc.richtext:richtextfx", version.ref = "richtextfx" }
 
 treemapfx = { module = "software.coley:treemap-fx", version.ref = "treemapfx" }
 
