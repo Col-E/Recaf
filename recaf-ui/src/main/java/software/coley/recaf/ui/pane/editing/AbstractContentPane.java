@@ -179,7 +179,7 @@ public abstract class AbstractContentPane<P extends PathNode<?>> extends BorderP
 
 		// Refresh UI with path
 		if (displayWrapper.getCenter() instanceof UpdatableNavigable updatable) {
-			PathNode<?> currentPath = getPath();
+			PathNode<?> currentPath = path;
 			if (currentPath != null)
 				updatable.onUpdatePath(currentPath);
 		}
