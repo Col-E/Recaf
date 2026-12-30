@@ -4,6 +4,8 @@ import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import org.objectweb.asm.Type;
 
+import java.util.Locale;
+
 /**
  * General number parsing and other operations.
  *
@@ -50,7 +52,7 @@ public class NumberUtil {
 	 */
 	@Nonnull
 	public static Number parse(@Nonnull String input) {
-		String text = input.trim().toUpperCase();
+		String text = input.trim().toUpperCase(Locale.ROOT);
 
 		// Check special cases
 		switch (text) {
@@ -74,58 +76,29 @@ public class NumberUtil {
 			}
 		}
 
-		Number value;
-		if (text.indexOf('.') > 0) {
-			value = parseDecimal(text);
-		} else {
-			if (text.endsWith("L") && text.startsWith("0X")) {
-				String substring = text.substring(2, text.indexOf("L"));
-				if (substring.isEmpty()) return 0L;
-				value = Long.parseLong(substring, 16);
-			} else if (text.endsWith("L"))
-				value = Long.parseLong(text.substring(0, text.indexOf("L")));
-			else if (text.startsWith("0X")) {
-				String substring = text.substring(2);
-				if (substring.isEmpty()) return 0;
-				try {
-					value = Integer.parseInt(substring, 16);
-				} catch (NumberFormatException ex) {
-					value = Long.parseLong(substring, 16);
-				}
-			} else if (text.endsWith("F"))
-				value = Float.parseFloat(text.substring(0, text.indexOf("F")));
-			else if (text.endsWith("D") || text.contains("."))
-				value = Double.parseDouble(text.substring(0, text.indexOf("D")));
-			else
-				try {
-					value = Integer.parseInt(text);
-				} catch (NumberFormatException ex) {
-					value = Long.parseLong(text);
-				}
+		// In a hexadecimal integer E, D and F are digits, not exponents or suffixes.
+		boolean hex = text.startsWith("0X");
+		boolean floatingPoint = hex ? text.contains("P")
+				: text.contains(".") || text.contains("E") || text.endsWith("F") || text.endsWith("D");
+		if (floatingPoint) {
+			if (text.endsWith("F"))
+				return Float.parseFloat(text);
+			return Double.parseDouble(text);
 		}
-		return value;
-	}
 
-	/**
-	 * @param text
-	 * 		Text input that represents a decimal number.
-	 *
-	 * @return Decimal number, either {@link Float} or {@link Double}.
-	 */
-	@Nonnull
-	private static Number parseDecimal(@Nonnull String text) {
-		if (text.endsWith("F")) {
-			int end = text.indexOf("F");
-			if (end > 0)
-				text = text.substring(0, end);
-			return Float.parseFloat(text.substring(0, end));
-		} else if (text.endsWith("D") || text.contains(".")) {
-			int end = text.indexOf("D");
-			if (end > 0)
-				text = text.substring(0, end);
-			return Double.parseDouble(text);
-		} else
-			return Double.parseDouble(text);
+		int radix = hex ? 16 : 10;
+		String digits = hex ? text.substring(2) : text;
+		if (digits.endsWith("L")) {
+			digits = digits.substring(0, digits.length() - 1);
+			if (hex && digits.isEmpty()) return 0L;
+			return Long.parseLong(digits, radix);
+		}
+		if (hex && digits.isEmpty()) return 0;
+		try {
+			return Integer.parseInt(digits, radix);
+		} catch (NumberFormatException ex) {
+			return Long.parseLong(digits, radix);
+		}
 	}
 
 	/**

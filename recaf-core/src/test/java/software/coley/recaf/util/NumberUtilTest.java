@@ -47,6 +47,18 @@ class NumberUtilTest {
 	}
 
 	@Test
+	void testFloatingPointLiterals() {
+		assertEquals(0.5D, NumberUtil.parse(".5"));
+		assertEquals(0.5F, NumberUtil.parse(".5f"));
+		assertEquals(0.001D, NumberUtil.parse("1e-3"));
+		assertEquals(1000F, NumberUtil.parse("1E3F"));
+		assertEquals(0xFEED, NumberUtil.parse("0xFEED"));
+		assertEquals(0x1.fp2F, NumberUtil.parse("0x1.fp2f"));
+		assertThrows(NumberFormatException.class, () -> NumberUtil.parse("."));
+		assertThrows(NumberFormatException.class, () -> NumberUtil.parse("1.5dd"));
+	}
+
+	@Test
 	void testGetWidestType() {
 		assertEquals(Type.DOUBLE_TYPE, NumberUtil.getWidestType(Type.DOUBLE_TYPE, Type.FLOAT_TYPE));
 		assertEquals(Type.DOUBLE_TYPE, NumberUtil.getWidestType(Type.DOUBLE_TYPE, Type.INT_TYPE));
