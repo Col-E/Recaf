@@ -92,6 +92,8 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.IdentityHashMap;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -933,6 +935,13 @@ public class JavaContextActionSupport implements EditorComponent, UpdatableNavig
 		// Resolve the class then the declared method by name.
 		// - Found some edge case classes where the enclosing method wasn't in the pattern, so try both.
 		ClassPathNode classPath = getClassPath(resolver, classModel, fallbackPath);
+
+		// Bytecode references don't depend on how the compiler numbers lambdas, so try them first.
+		ClassMemberPathNode bytecodePath = getEnclosingLambdaPathFromBytecode(resolver, classPath, enclosingMethod, lambda, classLambdas);
+		if (bytecodePath != null)
+			return bytecodePath;
+
+		// Fall back to naming conventions. The index is only reliable for javac 23 and older.
 		String namedLambdaName = "lambda$" + enclosingMethodName + "$" + lambdaIndex;
 		String unnamedLambdaName = "lambda$" + lambdaIndex;
 		for (MethodMember method : classPath.getValue().getMethods()) {
@@ -944,9 +953,7 @@ public class JavaContextActionSupport implements EditorComponent, UpdatableNavig
 			return classPath.child(methodName, method.getDescriptor());
 		}
 
-		// If there's some case where the clean javac pattern doesn't work, we'll parse the method bytecode
-		// and try and link the lambda to its implementation method that way.
-		return getEnclosingLambdaPathFromBytecode(resolver, classPath, enclosingMethod, lambda, classLambdas);
+		return null;
 	}
 
 	@Nullable
@@ -963,47 +970,59 @@ public class JavaContextActionSupport implements EditorComponent, UpdatableNavig
 		if (sourceMethodPath == null)
 			return null;
 
-		// Count direct lambdas in this source method.
-		// - Nested lambdas are emitted into their parent lambda method too.
-		List<LambdaExpressionModel> methodLambdas = classLambdas.stream()
-				.filter(candidate -> candidate.getParentOfType(MethodModel.class) == enclosingMethod)
-				.filter(candidate -> candidate.getParentOfType(LambdaExpressionModel.class) == null)
-				.toList();
-		int methodLambdaIndex = -1;
-		for (int i = 0; i < methodLambdas.size(); i++) {
-			if (methodLambdas.get(i) == lambda) {
-				methodLambdaIndex = i;
-				break;
-			}
-		}
-		if (methodLambdaIndex < 0)
-			return null;
+		// Chain of lambdas from the outermost one down to the target.
+		List<LambdaExpressionModel> chain = new ArrayList<>();
+		for (LambdaExpressionModel current = lambda; current != null; current = current.getParentOfType(LambdaExpressionModel.class))
+			chain.add(0, current);
 
-		String className = classPath.getValue().getName();
-		List<Handle> lambdaTargets = new ArrayList<>();
+		// Follow the chain, starting in the enclosing method's bytecode.
+		MethodMember sourceMethod = sourceMethodPath.getValueAsMethod();
+		String methodName = sourceMethod.getName();
+		String methodDesc = sourceMethod.getDescriptor();
+		LambdaExpressionModel parent = null;
+		for (LambdaExpressionModel current : chain) {
+			LambdaExpressionModel currentParent = parent;
+			List<LambdaExpressionModel> siblings = classLambdas.stream()
+					.filter(candidate -> candidate.getParentOfType(MethodModel.class) == enclosingMethod)
+					.filter(candidate -> candidate.getParentOfType(LambdaExpressionModel.class) == currentParent)
+					.toList();
+			List<Handle> targets = getLambdaTargets(classPath.getValue().asJvmClass(), methodName, methodDesc);
+
+			// Mismatched counts (field initializers, method references, etc) mean we cannot map by position.
+			if (targets.size() != siblings.size())
+				return null;
+			Handle target = targets.get(siblings.indexOf(current));
+			methodName = target.getName();
+			methodDesc = target.getDesc();
+			parent = current;
+		}
+
+		// Done, build the path to the implementation method.
+		return classPath.child(methodName, methodDesc);
+	}
+
+	@Nonnull
+	private static List<Handle> getLambdaTargets(@Nonnull JvmClassInfo classInfo,
+	                                             @Nonnull String methodName,
+	                                             @Nonnull String methodDesc) {
+		String className = classInfo.getName();
+		Set<Handle> targets = new LinkedHashSet<>(); // 'finally' blocks can duplicate instructions
 		try {
 			// The bootstrap arguments carry the implementation handle independently of its method name.
-			MethodMember sourceMethod = sourceMethodPath.getValueAsMethod();
-			JvmClassInfo classInfo = classPath.getValue().asJvmClass();
-			ClassReader reader = classInfo.getClassReader();
-			reader.accept(new ClassVisitor(RecafConstants.getAsmVersion()) {
+			classInfo.getClassReader().accept(new ClassVisitor(RecafConstants.getAsmVersion()) {
 				@Override
 				public MethodVisitor visitMethod(int access, String name, String descriptor,
 				                                 String signature, String[] exceptions) {
-					// Skip any method that isn't the enclosing method.
-					if (!sourceMethod.getName().equals(name) || !sourceMethod.getDescriptor().equals(descriptor))
+					if (!methodName.equals(name) || !methodDesc.equals(descriptor))
 						return null;
-
-					// Add possible lambda targets to the list.
 					return new MethodVisitor(RecafConstants.getAsmVersion()) {
 						@Override
 						public void visitInvokeDynamicInsn(String invokedName, String invokedDescriptor,
 						                                   Handle bootstrapMethodHandle, Object... bootstrapMethodArguments) {
 							if (Handles.META_FACTORY.equals(bootstrapMethodHandle)) {
 								for (Object argument : bootstrapMethodArguments) {
-									if (argument instanceof Handle implementationHandle
-											&& className.equals(implementationHandle.getOwner())) {
-										lambdaTargets.add(implementationHandle);
+									if (argument instanceof Handle handle && className.equals(handle.getOwner())) {
+										targets.add(handle);
 										break;
 									}
 								}
@@ -1014,16 +1033,15 @@ public class JavaContextActionSupport implements EditorComponent, UpdatableNavig
 			}, classInfo.getClassReaderFlags());
 		} catch (Throwable t) {
 			logger.debugging(l -> l.warn("Failed to read bytecode for class '{}' to resolve lambda target", className, t));
-			return null;
+			return List.of();
 		}
 
-		// If the lambda index is out of bounds, we can't resolve it.
-		if (methodLambdaIndex >= lambdaTargets.size())
-			return null;
-
-		// Done, build the path to the implementation method.
-		Handle implementationHandle = lambdaTargets.get(methodLambdaIndex);
-		return classPath.child(implementationHandle.getName(), implementationHandle.getDesc());
+		// Ignore references to the class's own non-synthetic methods (like 'this::foo') when possible.
+		List<Handle> synthetic = targets.stream()
+				.filter(handle -> classInfo.getMethods().stream().anyMatch(m -> m.hasSyntheticModifier()
+						&& m.getName().equals(handle.getName()) && m.getDescriptor().equals(handle.getDesc())))
+				.toList();
+		return synthetic.isEmpty() ? List.copyOf(targets) : synthetic;
 	}
 
 	@Nullable

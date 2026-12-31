@@ -172,9 +172,9 @@ class JavaContextActionSupportTest extends TestBase {
 		ClassMemberPathNode predicatePath = resolveLambdaPath(SRC_ClassWithLambda, ClassWithLambda.class,
 				"software/coley/recaf/test/dummy/ClassWithLambda", "s.isBlank()");
 
-		// The println is the first lambda, the isBlank is the third lambda, so they should be [0, 2] respectively.
-		assertEquals("lambda$runnable$0", runnablePath.getValue().getName());
-		assertEquals("lambda$predicate$2", predicatePath.getValue().getName());
+		// The numeric suffix depends on the javac version, so only check the enclosing method.
+		assertTrue(runnablePath.getValue().getName().startsWith("lambda$runnable$"));
+		assertTrue(predicatePath.getValue().getName().startsWith("lambda$predicate$"));
 	}
 
 	@Test
