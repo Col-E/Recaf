@@ -915,8 +915,11 @@ public class Evaluator {
 			if (leftObject.isNull() && rightObject.isNull())
 				return Branching.TAKEN;
 
-			// Distinct known non-null wrappers cannot be the same reference (see the `==` check above).
-			if (leftObject.isNotNull() && rightObject.isNotNull())
+			// A null reference is never the same as a non-null reference.
+			// Distinct known non-null wrappers cannot be the same reference either (see the `==` check above).
+			boolean leftKnown = leftObject.isNull() || leftObject.isNotNull();
+			boolean rightKnown = rightObject.isNull() || rightObject.isNotNull();
+			if (leftKnown && rightKnown)
 				return Branching.NOT_TAKEN;
 		}
 
