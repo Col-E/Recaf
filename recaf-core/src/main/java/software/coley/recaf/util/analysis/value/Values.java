@@ -1070,7 +1070,7 @@ public final class Values {
 	public static ArrayValue toCharSequenceArrayValue(@Nullable CharSequence[] value) {
 		if (value == null)
 			return ArrayValue.VAL_STRINGS_NULL;
-		return new ArrayValueImpl(Types.ARRAY_1D_STRING, Nullness.NOT_NULL, value.length, index -> ObjectValue.string(String.valueOf(value[index])));
+		return new ArrayValueImpl(Types.ARRAY_1D_STRING, Nullness.NOT_NULL, value.length, index -> toStringValue(value[index]));
 	}
 
 	/**
