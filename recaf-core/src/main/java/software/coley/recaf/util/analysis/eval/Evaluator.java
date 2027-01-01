@@ -642,10 +642,8 @@ public class Evaluator {
 			// JVM initialization runs a resolvable superclass before the current class.
 			if (classNode.superName != null) {
 				EvaluationResult superclassResult = initializeClassIfNeeded(classNode.superName, context);
-				if (superclassResult != null) {
-					context.getFailedClassInitializers().put(className, superclassResult);
-					return superclassResult;
-				}
+				if (superclassResult != null)
+					return recordInitializationFailure(className, superclassResult, context);
 			}
 
 			// Find the static initializer method, if it exists.
@@ -674,11 +672,40 @@ public class Evaluator {
 				context.getInitializedClasses().add(className);
 				return null;
 			}
-			context.getFailedClassInitializers().put(className, result);
-			return result;
+			return recordInitializationFailure(className, result, context);
 		} finally {
 			context.getInitializingClasses().remove(className);
 		}
+	}
+
+	/**
+	 * Records that a class failed to initialize, so later uses of the class fail the way they do in the JVM.
+	 *
+	 * @param className
+	 * 		Internal name of the class that failed to initialize.
+	 * @param failure
+	 * 		Result of the failed initialization.
+	 * @param context
+	 * 		Per-evaluation context sharing initialization state across nested calls.
+	 *
+	 * @return Result for the use of the class that triggered the initialization.
+	 */
+	@Nonnull
+	private EvaluationResult recordInitializationFailure(@Nonnull String className, @Nonnull EvaluationResult failure,
+	                                                     @Nonnull EvaluationContext context) {
+		// An initializer that cannot be evaluated is not going to be evaluatable the next time around either.
+		if (!(failure instanceof EvaluationThrowsResult(ReValue exception))) {
+			context.getFailedClassInitializers().put(className, failure);
+			return failure;
+		}
+
+		// Exceptions thrown by an initializer reach the caller wrapped, unless they are errors already.
+		// Every use of the class after that fails as well, since the class is left unusable.
+		ExceptionHandler exceptionHandler = new ExceptionHandler(interpreter, null, context::stackTrace);
+		ReValue thrown = isAssignableFrom("java/lang/Error", Objects.requireNonNull(exception.type()).getInternalName()) ?
+				exception : exceptionHandler.newThrowable("java/lang/ExceptionInInitializerError", null);
+		context.getFailedClassInitializers().put(className, new EvaluationThrowsResult(exceptionHandler.newThrowable("java/lang/NoClassDefFoundError", null)));
+		return new EvaluationThrowsResult(thrown);
 	}
 
 	/**
