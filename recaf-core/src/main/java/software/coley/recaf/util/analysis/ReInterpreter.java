@@ -580,7 +580,7 @@ public class ReInterpreter extends Interpreter<ReValue> implements Opcodes {
 			return unknown;
 
 		// Get the value out of the instanced array and wrap it in a ReValue.
-		Type componentType = Type.getType(realArray.getClass()).getElementType();
+		Type componentType = Type.getType(realArray.getClass().getComponentType());
 		return getInstancedArrayElement(componentType, Array.get(realArray, indexValueInt), unknown);
 	}
 
@@ -601,7 +601,7 @@ public class ReInterpreter extends Interpreter<ReValue> implements Opcodes {
 			Object realArray = getInstancedArray(value1);
 			if (realArray != null && indexValue >= 0 && indexValue < Array.getLength(realArray)) {
 				try {
-					Type componentType = Type.getType(realArray.getClass()).getElementType();
+					Type componentType = Type.getType(realArray.getClass().getComponentType());
 					Array.set(realArray, indexValue, getInstancedArrayElement(componentType, value3));
 				} catch (Throwable t) {
 					logger.debugging(l -> l.warn("Failed to set value in instanced array", t));
