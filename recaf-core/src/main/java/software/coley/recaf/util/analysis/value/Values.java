@@ -129,8 +129,8 @@ public final class Values {
 			return null;
 		if (value instanceof StringValue string)
 			return string.getText().orElseThrow(() -> new IllegalArgumentException("Unknown string value"));
-		if (value instanceof InstancedObjectValue<?> instance && instance.getRealInstance() instanceof String string)
-			return string;
+		if (value instanceof InstancedObjectValue<?> instance && instance.getRealInstance() instanceof CharSequence sequence)
+			return sequence.toString();
 		throw new IllegalArgumentException("Unsupported string unwrap: " + value);
 	}
 
