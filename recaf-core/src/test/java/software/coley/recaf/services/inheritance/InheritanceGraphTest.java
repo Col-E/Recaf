@@ -253,6 +253,35 @@ class InheritanceGraphTest extends TestBase {
 	}
 
 	@Test
+	void getAssignableSupertypesExcludesTypesThatOnlyShareChildren() {
+		// interface Left {}, interface Right {}, class Both implements Left, Right
+		String leftName = "example/Left";
+		String rightName = "example/Right";
+		String bothName = "example/Both";
+		BasicJvmClassBundle classes = new BasicJvmClassBundle();
+		classes.initialPut(TestClassUtils.createClass(leftName, node -> node.access = Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT));
+		classes.initialPut(TestClassUtils.createClass(rightName, node -> node.access = Opcodes.ACC_PUBLIC | Opcodes.ACC_INTERFACE | Opcodes.ACC_ABSTRACT));
+		classes.initialPut(TestClassUtils.createClass(bothName, node -> {
+			node.interfaces.add(leftName);
+			node.interfaces.add(rightName);
+		}));
+		InheritanceGraph graph = new InheritanceGraph(TestClassUtils.fromBundle(classes));
+
+		// A type is only assignable from its subtypes, not from the other parents of its subtypes or the subtypes themselves.
+		// Both the set of supertypes and the assignability check should agree on this for every pair of known types.
+		List<String> names = List.of("java/lang/Object", leftName, rightName, bothName);
+		for (String child : names) {
+			Set<String> supertypes = graph.getAssignableSupertypes(child);
+			for (String parent : names)
+				assertEquals(graph.isAssignableFrom(parent, child), supertypes.contains(parent),
+						"Supertype set of " + child + " disagrees with assignability of " + parent);
+		}
+		assertFalse(graph.getAssignableSupertypes(leftName).contains(rightName));
+		assertFalse(graph.getAssignableSupertypes(leftName).contains(bothName));
+		assertTrue(graph.getAssignableSupertypes(bothName).containsAll(List.of(leftName, rightName)));
+	}
+
+	@Test
 	void getFamilyOfThrowable() {
 		String notFoodExceptionName = Inheritance.NotFoodException.class.getName().replace('.', '/');
 		ClassPathNode classPath = workspace.findJvmClass(notFoodExceptionName);

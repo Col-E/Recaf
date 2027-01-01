@@ -474,10 +474,11 @@ public class InheritanceGraph {
 				supertypes.add(parent.getName());
 				supertypes.addAll(parent.getParentNames());
 			}
+			return supertypes;
 		}
 
-		// isAssignableFrom() also checks whether a known parent vertex has a child with the given name.
-		// This matters when the child type is missing but appears as a direct parent in another class.
+		// isAssignableFrom() also checks whether a known parent vertex has a child with the given name, when the child
+		// itself is not known. This matters when the child type is missing but appears as a direct parent in another class.
 		for (String directChildName : getDirectChildren(child)) {
 			InheritanceVertex directChild = getVertex(directChildName);
 			if (directChild != null)
