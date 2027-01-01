@@ -128,7 +128,7 @@ public sealed interface DoubleValueOps extends ReValue permits DoubleValue {
 			double f1 = value.getAsDouble();
 			double f2 = otherValue.getAsDouble();
 			if (Double.isNaN(f1) || Double.isNaN(f2)) return IntValue.VAL_1;
-			return IntValue.of(Double.compare(f1, f2));
+			return IntValue.of((f1 < f2 ? -1 : f1 == f2 ? 0 : 1));
 		}
 		return IntValue.UNKNOWN;
 	}
@@ -141,7 +141,7 @@ public sealed interface DoubleValueOps extends ReValue permits DoubleValue {
 			double f1 = value.getAsDouble();
 			double f2 = otherValue.getAsDouble();
 			if (Double.isNaN(f1) || Double.isNaN(f2)) return IntValue.VAL_M1;
-			return IntValue.of(Double.compare(f1, f2));
+			return IntValue.of((f1 < f2 ? -1 : f1 == f2 ? 0 : 1));
 		}
 		return IntValue.UNKNOWN;
 	}

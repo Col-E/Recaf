@@ -133,7 +133,7 @@ public sealed interface FloatValueOps extends ReValue permits FloatValue {
 			float f1 = (float) value.getAsDouble();
 			float f2 = (float) otherValue.getAsDouble();
 			if (Float.isNaN(f1) || Float.isNaN(f2)) return IntValue.VAL_1;
-			return IntValue.of(Float.compare(f1, f2));
+			return IntValue.of((f1 < f2 ? -1 : f1 == f2 ? 0 : 1));
 		}
 		return IntValue.UNKNOWN;
 	}
@@ -146,7 +146,7 @@ public sealed interface FloatValueOps extends ReValue permits FloatValue {
 			float f1 = (float) value.getAsDouble();
 			float f2 = (float) otherValue.getAsDouble();
 			if (Float.isNaN(f1) || Float.isNaN(f2)) return IntValue.VAL_M1;
-			return IntValue.of(Float.compare(f1, f2));
+			return IntValue.of((f1 < f2 ? -1 : f1 == f2 ? 0 : 1));
 		}
 		return IntValue.UNKNOWN;
 	}
