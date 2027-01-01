@@ -112,11 +112,8 @@ public sealed interface DoubleValueOps extends ReValue permits DoubleValue {
 	default DoubleValue div(@Nonnull DoubleValue other) {
 		OptionalDouble value = value();
 		OptionalDouble otherValue = other.value();
-		if (value.isPresent() && otherValue.isPresent()) {
-			double otherLiteral = otherValue.getAsDouble();
-			if (otherLiteral == 0) return DoubleValue.UNKNOWN; // We'll just pretend this works
-			return DoubleValue.of((value.getAsDouble() / otherLiteral));
-		}
+		if (value.isPresent() && otherValue.isPresent())
+			return DoubleValue.of(value.getAsDouble() / otherValue.getAsDouble());
 		return DoubleValue.UNKNOWN;
 	}
 

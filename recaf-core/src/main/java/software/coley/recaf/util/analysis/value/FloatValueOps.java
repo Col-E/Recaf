@@ -117,11 +117,8 @@ public sealed interface FloatValueOps extends ReValue permits FloatValue {
 	default FloatValue div(@Nonnull FloatValue other) {
 		OptionalDouble value = value();
 		OptionalDouble otherValue = other.value();
-		if (value.isPresent() && otherValue.isPresent()) {
-			double otherLiteral = otherValue.getAsDouble();
-			if (otherLiteral == 0) return FloatValue.UNKNOWN; // We'll just pretend this works
-			return FloatValue.of((float) (value.getAsDouble() / otherLiteral));
-		}
+		if (value.isPresent() && otherValue.isPresent())
+			return FloatValue.of((float) (value.getAsDouble() / otherValue.getAsDouble()));
 		return FloatValue.UNKNOWN;
 	}
 
