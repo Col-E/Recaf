@@ -498,6 +498,8 @@ public class BasicInvokeStaticLookup extends BasicLookupUtils implements InvokeS
 		METHODS.put("java/lang/Float.isNaN(F)Z", (Func_1<FloatValue>) (a) -> z(Float.isNaN(f(a))));
 		METHODS.put("java/lang/Float.sum(FF)F", (Func_2<FloatValue, FloatValue>) (a, b) -> f(Float.sum(f(a), f(b))));
 		METHODS.put("java/lang/Float.parseFloat(Ljava/lang/String;)F", (Func_1<StringValue>) (a) -> f(Float.parseFloat(str(a))));
+		METHODS.put("java/lang/Float.valueOf(F)Ljava/lang/Float;", (Func_1<FloatValue>) (a) -> obj(Float.valueOf(f(a))));
+		METHODS.put("java/lang/Float.valueOf(Ljava/lang/String;)Ljava/lang/Float;", (Func_1<StringValue>) (a) -> obj(Float.valueOf(str(a))));
 	}
 
 	private static void doubles() {
@@ -515,6 +517,8 @@ public class BasicInvokeStaticLookup extends BasicLookupUtils implements InvokeS
 		METHODS.put("java/lang/Double.isNaN(D)Z", (Func_1<DoubleValue>) (a) -> z(Double.isNaN(d(a))));
 		METHODS.put("java/lang/Double.sum(DD)D", (Func_2<DoubleValue, DoubleValue>) (a, b) -> d(Double.sum(d(a), d(b))));
 		METHODS.put("java/lang/Double.parseDouble(Ljava/lang/String;)D", (Func_1<StringValue>) (a) -> d(Double.parseDouble(str(a))));
+		METHODS.put("java/lang/Double.valueOf(D)Ljava/lang/Double;", (Func_1<DoubleValue>) (a) -> obj(Double.valueOf(d(a))));
+		METHODS.put("java/lang/Double.valueOf(Ljava/lang/String;)Ljava/lang/Double;", (Func_1<StringValue>) (a) -> obj(Double.valueOf(str(a))));
 	}
 
 	private static void math() {
