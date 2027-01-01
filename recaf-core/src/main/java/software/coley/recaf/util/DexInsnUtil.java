@@ -5,6 +5,7 @@ import me.darknet.dex.tree.definitions.code.Code;
 import me.darknet.dex.tree.definitions.code.Handler;
 import me.darknet.dex.tree.definitions.code.TryCatch;
 import me.darknet.dex.tree.definitions.instructions.BranchInstruction;
+import me.darknet.dex.tree.definitions.instructions.BranchZeroInstruction;
 import me.darknet.dex.tree.definitions.instructions.GotoInstruction;
 import me.darknet.dex.tree.definitions.instructions.Instruction;
 import me.darknet.dex.tree.definitions.instructions.Label;
@@ -70,6 +71,10 @@ public class DexInsnUtil {
 			} else if (instruction instanceof BranchInstruction branchInstruction) {
 				// Conditional jump, has both a directed jump and fallthrough.
 				addDexTarget(successors, labelIndices, branchInstruction.label());
+				addDexFallthrough(successors, instructions.size(), i);
+			} else if (instruction instanceof BranchZeroInstruction branchZeroInstruction) {
+				// Same as above, with a comparison against zero.
+				addDexTarget(successors, labelIndices, branchZeroInstruction.label());
 				addDexFallthrough(successors, instructions.size(), i);
 			} else if (instruction instanceof PackedSwitchInstruction packedSwitchInstruction) {
 				// Switch instructions have all their targets as successors.
