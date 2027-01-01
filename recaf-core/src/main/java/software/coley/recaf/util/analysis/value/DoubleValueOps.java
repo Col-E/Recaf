@@ -151,7 +151,7 @@ public sealed interface DoubleValueOps extends ReValue permits DoubleValue {
 		OptionalDouble value = value();
 		OptionalDouble otherValue = other.value();
 		if (value.isPresent() && otherValue.isPresent())
-			return DoubleValue.of((float) (value.getAsDouble() % otherValue.getAsDouble()));
+			return DoubleValue.of(value.getAsDouble() % otherValue.getAsDouble());
 		return DoubleValue.UNKNOWN;
 	}
 
