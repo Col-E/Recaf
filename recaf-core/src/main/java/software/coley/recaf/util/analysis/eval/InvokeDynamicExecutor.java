@@ -240,8 +240,8 @@ public class InvokeDynamicExecutor {
 	@Nullable
 	private static String valueToString(@Nonnull ReValue value, @Nonnull Type type) {
 		return switch (value) {
+			case ObjectValue objectValue when objectValue.isNull() -> "null"; // Null takes precedence over any other type, since it can be assigned to any reference type.
 			case StringValue stringValue -> stringValue.getText().orElse(null);
-			case ObjectValue objectValue when objectValue.isNull() -> "null";
 			case InstancedObjectValue<?> instancedObjectValue when instancedObjectValue.getRealInstance() != null ->
 					String.valueOf(instancedObjectValue.getRealInstance());
 			case IntValue intValue when intValue.value().isPresent() -> {
