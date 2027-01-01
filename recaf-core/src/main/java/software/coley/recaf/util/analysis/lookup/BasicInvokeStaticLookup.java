@@ -100,7 +100,7 @@ public class BasicInvokeStaticLookup extends BasicLookupUtils implements InvokeS
 	private static void strings() {
 		METHODS.put("java/lang/String.valueOf(J)Ljava/lang/String;", (Func_1<LongValue>) (a) -> str(String.valueOf(j(a))));
 		METHODS.put("java/lang/String.valueOf([C)Ljava/lang/String;", (Func_1<ArrayValue>) (a) -> str(String.valueOf(arrc(a))));
-		METHODS.put("java/lang/String.valueOf(Ljava/lang/Object;)Ljava/lang/String;", (Func_1<ObjectValue>) (a) -> str(String.valueOf(obj(a))));
+		METHODS.put("java/lang/String.valueOf(Ljava/lang/Object;)Ljava/lang/String;", (Func_1<ObjectValue>) (a) -> str(String.valueOf(objl(a))));
 		METHODS.put("java/lang/String.valueOf([CII)Ljava/lang/String;", (Func_3<ArrayValue, IntValue, IntValue>) (a, b, c) -> str(String.valueOf(arrc(a), i(b), i(c))));
 		METHODS.put("java/lang/String.valueOf(F)Ljava/lang/String;", (Func_1<FloatValue>) (a) -> str(String.valueOf(f(a))));
 		METHODS.put("java/lang/String.valueOf(D)Ljava/lang/String;", (Func_1<DoubleValue>) (a) -> str(String.valueOf(d(a))));
@@ -132,7 +132,7 @@ public class BasicInvokeStaticLookup extends BasicLookupUtils implements InvokeS
 		METHODS.put("java/util/Objects.toIdentityString(Ljava/lang/Object;)Ljava/lang/String;", (Func_1<ObjectValue>) (a) -> str(Objects.toIdentityString(obj(a))));
 		METHODS.put("java/util/Objects.isNull(Ljava/lang/Object;)Z", (Func_1<ObjectValue>) (a) -> z(Objects.isNull(obj(a))));
 		METHODS.put("java/util/Objects.nonNull(Ljava/lang/Object;)Z", (Func_1<ObjectValue>) (a) -> z(Objects.nonNull(obj(a))));
-		METHODS.put("java/util/Objects.requireNonNullElse(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", (Func_2<ObjectValue, ObjectValue>) (a, b) -> obj(Objects.requireNonNullElse(obj(a), obj(b))));
+		METHODS.put("java/util/Objects.requireNonNullElse(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", (Func_2<ObjectValue, ObjectValue>) (a, b) -> obj(Objects.requireNonNullElse(objl(a), objl(b))));
 	}
 
 	private static void digests() {
