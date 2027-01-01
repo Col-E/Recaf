@@ -63,6 +63,7 @@ import software.coley.recaf.ui.pane.editing.ToolsContainerComponent;
 import software.coley.recaf.ui.pane.editing.assembler.AssemblerContextActionSupport;
 import software.coley.recaf.ui.pane.editing.tabs.FieldsAndMethodsPane;
 import software.coley.recaf.util.EscapeUtil;
+import software.coley.recaf.util.ExcludeFromJacocoGeneratedReport;
 import software.coley.recaf.util.FxThreadUtil;
 import software.coley.recaf.util.Handles;
 import software.coley.recaf.util.Lang;
@@ -112,6 +113,7 @@ import java.util.concurrent.Future;
  * @see JavaContextActionManager Manager for adding select/resolve listeners.
  */
 @Dependent
+@ExcludeFromJacocoGeneratedReport(justification = "JFX glue")
 public class JavaContextActionSupport implements EditorComponent, UpdatableNavigable, Closing, JavaCompletionContext {
 	private static final DebuggingLogger logger = Logging.get(JavaContextActionSupport.class);
 	private static final long REPARSE_ELAPSED_TIME = 2_000L;

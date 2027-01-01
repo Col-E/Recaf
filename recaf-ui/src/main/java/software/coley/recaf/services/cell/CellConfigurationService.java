@@ -56,6 +56,7 @@ import software.coley.recaf.services.navigation.UnsupportedContentException;
 import software.coley.recaf.ui.control.FontIconView;
 import software.coley.recaf.ui.control.tree.TreeItems;
 import software.coley.recaf.ui.control.tree.WorkspaceTreeCell;
+import software.coley.recaf.util.ExcludeFromJacocoGeneratedReport;
 import software.coley.recaf.util.FxThreadUtil;
 import software.coley.recaf.util.Lang;
 import software.coley.recaf.workspace.model.Workspace;
@@ -73,6 +74,7 @@ import software.coley.recaf.workspace.model.resource.WorkspaceResource;
  * @see WorkspaceTreeCell Tree cell handling.
  */
 @ApplicationScoped
+@ExcludeFromJacocoGeneratedReport(justification = "JFX glue")
 public class CellConfigurationService implements Service {
 	public static final String SERVICE_ID = "cell-configuration";
 	private static final String UNKNOWN_TEXT = "[ERROR]";
