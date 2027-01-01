@@ -120,7 +120,10 @@ public class InstanceFactory extends BasicLookupUtils {
 		registerMethodHandler("java/lang/String", "toString", "()Ljava/lang/String;", (ReFrame frame, ReValue host, String receiver, List<ReValue> args) -> str(receiver.toString()));
 		registerMethodHandler("java/lang/String", "hashCode", "()I", (ReFrame frame, ReValue host, String receiver, List<ReValue> args) -> i(receiver.hashCode()));
 		registerMethodHandler("java/lang/String", "getChars", "(II[CI)V", (ReFrame frame, ReValue host, String receiver, List<ReValue> args) -> {
-			receiver.getChars(i((IntValue) args.get(0)), i((IntValue) args.get(1)), arrc(args.get(2)), i((IntValue) args.get(3)));
+			ReValue destinationValue = args.get(2);
+			char[] destination = arrc(destinationValue);
+			receiver.getChars(i((IntValue) args.get(0)), i((IntValue) args.get(1)), destination, i((IntValue) args.get(3)));
+			replaceCharArrayContents(frame, destinationValue, destination, i((IntValue) args.get(3)), i((IntValue) args.get(1)) - i((IntValue) args.get(0)));
 			return null;
 		});
 		registerMethodHandler("java/lang/String", "compareTo", "(Ljava/lang/String;)I", (ReFrame frame, ReValue host, String receiver, List<ReValue> args) -> i(receiver.compareTo(str((ObjectValue) args.get(0)))));
@@ -139,7 +142,10 @@ public class InstanceFactory extends BasicLookupUtils {
 		registerMethodHandler("java/lang/String", "getBytes", "(Ljava/lang/String;)[B", (ReFrame frame, ReValue host, String receiver, List<ReValue> args) -> arrb(receiver.getBytes(str((ObjectValue) args.get(0)))));
 		registerMethodHandler("java/lang/String", "getBytes", "(Ljava/nio/charset/Charset;)[B", (ReFrame frame, ReValue host, String receiver, List<ReValue> args) -> arrb(receiver.getBytes(requireRealInstance(args.get(0), Charset.class))));
 		registerMethodHandler("java/lang/String", "getBytes", "(II[BI)V", (ReFrame frame, ReValue host, String receiver, List<ReValue> args) -> {
-			receiver.getBytes(i((IntValue) args.get(0)), i((IntValue) args.get(1)), arrb(args.get(2)), i((IntValue) args.get(3)));
+			ReValue destinationValue = args.get(2);
+			byte[] destination = arrb(destinationValue);
+			receiver.getBytes(i((IntValue) args.get(0)), i((IntValue) args.get(1)), destination, i((IntValue) args.get(3)));
+			replaceByteArrayContents(frame, destinationValue, destination, i((IntValue) args.get(3)), i((IntValue) args.get(1)) - i((IntValue) args.get(0)));
 			return null;
 		});
 		registerMethodHandler("java/lang/String", "contentEquals", "(Ljava/lang/CharSequence;)Z", (ReFrame frame, ReValue host, String receiver, List<ReValue> args) -> z(receiver.contentEquals(str((ObjectValue) args.get(0)))));
@@ -329,7 +335,10 @@ public class InstanceFactory extends BasicLookupUtils {
 		});
 		registerMethodHandler("java/lang/StringBuilder", "length", "()I", (ReFrame frame, ReValue host, StringBuilder receiver, List<ReValue> args) -> i(receiver.length()));
 		registerMethodHandler("java/lang/StringBuilder", "getChars", "(II[CI)V", (ReFrame frame, ReValue host, StringBuilder receiver, List<ReValue> args) -> {
-			receiver.getChars(i((IntValue) args.get(0)), i((IntValue) args.get(1)), arrc(args.get(2)), i((IntValue) args.get(3)));
+			ReValue destinationValue = args.get(2);
+			char[] destination = arrc(destinationValue);
+			receiver.getChars(i((IntValue) args.get(0)), i((IntValue) args.get(1)), destination, i((IntValue) args.get(3)));
+			replaceCharArrayContents(frame, destinationValue, destination, i((IntValue) args.get(3)), i((IntValue) args.get(1)) - i((IntValue) args.get(0)));
 			return null;
 		});
 		registerMethodHandler("java/lang/StringBuilder", "charAt", "(I)C", (ReFrame frame, ReValue host, StringBuilder receiver, List<ReValue> args) -> c(receiver.charAt(i((IntValue) args.get(0)))));
@@ -418,7 +427,10 @@ public class InstanceFactory extends BasicLookupUtils {
 			return host;
 		});
 		registerMethodHandler("java/lang/StringBuffer", "getChars", "(II[CI)V", (ReFrame frame, ReValue host, StringBuffer receiver, List<ReValue> args) -> {
-			receiver.getChars(i((IntValue) args.get(0)), i((IntValue) args.get(1)), arrc(args.get(2)), i((IntValue) args.get(3)));
+			ReValue destinationValue = args.get(2);
+			char[] destination = arrc(destinationValue);
+			receiver.getChars(i((IntValue) args.get(0)), i((IntValue) args.get(1)), destination, i((IntValue) args.get(3)));
+			replaceCharArrayContents(frame, destinationValue, destination, i((IntValue) args.get(3)), i((IntValue) args.get(1)) - i((IntValue) args.get(0)));
 			return null;
 		});
 		registerMethodHandler("java/lang/StringBuffer", "compareTo", "(Ljava/lang/StringBuffer;)I", (ReFrame frame, ReValue host, StringBuffer receiver, List<ReValue> args) -> i(receiver.compareTo(BasicLookupUtils.<StringBuffer>obj((ObjectValue) args.get(0)))));
@@ -659,7 +671,7 @@ public class InstanceFactory extends BasicLookupUtils {
 		});
 		registerMethodHandler("java/util/List", "subList", "(II)Ljava/util/List;", (ReFrame frame, ReValue host, List receiver, List<ReValue> args) -> new InstancedObjectValue<>(receiver.subList(i((IntValue) args.get(0)), i((IntValue) args.get(1)))));
 		registerMethodHandler("java/util/List", "toArray", "()[Ljava/lang/Object;", (ReFrame frame, ReValue host, List receiver, List<ReValue> args) -> new InstancedObjectValue<>(receiver.toArray()));
-		registerMethodHandler("java/util/List", "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", (ReFrame frame, ReValue host, List receiver, List<ReValue> args) -> new InstancedObjectValue<>(receiver.toArray(arrobj(args.get(0)))));
+		registerMethodHandler("java/util/List", "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", (ReFrame frame, ReValue host, List receiver, List<ReValue> args) -> toArrayInto(frame, receiver, args.get(0)));
 		registerMethodHandler("java/util/List", "contains", "(Ljava/lang/Object;)Z", (ReFrame frame, ReValue host, List receiver, List<ReValue> args) -> z(receiver.contains(objl((ObjectValue) args.get(0)))));
 		registerMethodHandler("java/util/List", "set", "(ILjava/lang/Object;)Ljava/lang/Object;", (ReFrame frame, ReValue host, List receiver, List<ReValue> args) -> new InstancedObjectValue<>(receiver.set(i((IntValue) args.get(0)), objl((ObjectValue) args.get(1)))));
 		registerMethodHandler("java/util/List", "getFirst", "()Ljava/lang/Object;", (ReFrame frame, ReValue host, List receiver, List<ReValue> args) -> new InstancedObjectValue<>(receiver.getFirst()));
@@ -705,7 +717,7 @@ public class InstanceFactory extends BasicLookupUtils {
 		});
 		registerMethodHandler("java/util/ArrayList", "subList", "(II)Ljava/util/List;", (ReFrame frame, ReValue host, ArrayList receiver, List<ReValue> args) -> new InstancedObjectValue<>(receiver.subList(i((IntValue) args.get(0)), i((IntValue) args.get(1)))));
 		registerMethodHandler("java/util/ArrayList", "toArray", "()[Ljava/lang/Object;", (ReFrame frame, ReValue host, ArrayList receiver, List<ReValue> args) -> new InstancedObjectValue<>(receiver.toArray()));
-		registerMethodHandler("java/util/ArrayList", "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", (ReFrame frame, ReValue host, ArrayList receiver, List<ReValue> args) -> new InstancedObjectValue<>(receiver.toArray(arrobj(args.get(0)))));
+		registerMethodHandler("java/util/ArrayList", "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", (ReFrame frame, ReValue host, ArrayList receiver, List<ReValue> args) -> toArrayInto(frame, receiver, args.get(0)));
 		registerMethodHandler("java/util/ArrayList", "contains", "(Ljava/lang/Object;)Z", (ReFrame frame, ReValue host, ArrayList receiver, List<ReValue> args) -> z(receiver.contains(objl((ObjectValue) args.get(0)))));
 		registerMethodHandler("java/util/ArrayList", "set", "(ILjava/lang/Object;)Ljava/lang/Object;", (ReFrame frame, ReValue host, ArrayList receiver, List<ReValue> args) -> new InstancedObjectValue<>(receiver.set(i((IntValue) args.get(0)), objl((ObjectValue) args.get(1)))));
 		registerMethodHandler("java/util/ArrayList", "ensureCapacity", "(I)V", (ReFrame frame, ReValue host, ArrayList receiver, List<ReValue> args) -> {
@@ -1432,7 +1444,7 @@ public class InstanceFactory extends BasicLookupUtils {
 		});
 		registerMethodHandler(owner, "iterator", "()Ljava/util/Iterator;", (ReFrame frame, ReValue host, Collection<?> receiver, List<ReValue> args) -> fromHostObject(receiver.iterator()));
 		registerMethodHandler(owner, "toArray", "()[Ljava/lang/Object;", (ReFrame frame, ReValue host, Collection<?> receiver, List<ReValue> args) -> fromHostObject(receiver.toArray()));
-		registerMethodHandler(owner, "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", (ReFrame frame, ReValue host, Collection<?> receiver, List<ReValue> args) -> fromHostObject(receiver.toArray(toHostObjectArray(args.get(0)))));
+		registerMethodHandler(owner, "toArray", "([Ljava/lang/Object;)[Ljava/lang/Object;", (ReFrame frame, ReValue host, Collection<?> receiver, List<ReValue> args) -> toArrayInto(frame, receiver, args.get(0)));
 	}
 
 	@SuppressWarnings("all")
@@ -1534,7 +1546,6 @@ public class InstanceFactory extends BasicLookupUtils {
 		registerMapper(String.class, "([BLjava/nio/charset/Charset;)V", (host, parameters) -> new String(arrb(parameters.get(0)), requireRealInstance(parameters.get(1), Charset.class)));
 		registerMapper(String.class, "([BII)V", (host, parameters) -> new String(arrb(parameters.get(0)), i((IntValue) parameters.get(1)), i((IntValue) parameters.get(2))));
 		registerMapper(String.class, "([B)V", (host, parameters) -> new String(arrb(parameters.get(0))));
-		registerMapper(String.class, "([BB)V", (host, parameters) -> new String(arrb(parameters.get(0)), b((IntValue) parameters.get(1))));
 		registerMapper(String.class, "([CII)V", (host, parameters) -> new String(arrc(parameters.get(0)), i((IntValue) parameters.get(1)), i((IntValue) parameters.get(2))));
 		registerMapper(String.class, "([C)V", (host, parameters) -> new String(arrc(parameters.get(0))));
 		registerMapper(String.class, "(Ljava/lang/String;)V", (host, parameters) -> new String(str((ObjectValue) parameters.get(0))));
@@ -1775,6 +1786,15 @@ public class InstanceFactory extends BasicLookupUtils {
 				int sourceLength = requireLength(source, instruction, "source");
 				int destinationLength = requireLength(destination, instruction, "destination");
 
+				// Primitive arrays require exact component types while reference elements are checked individually.
+				// The JVM rejects mismatched array types before it considers the copy range.
+				Type sourceComponentType = Types.undimension(source.type());
+				Type destinationComponentType = Types.undimension(destination.type());
+				boolean sourceReferenceArray = sourceComponentType.getSort() == Type.OBJECT || sourceComponentType.getSort() == Type.ARRAY;
+				boolean destinationReferenceArray = destinationComponentType.getSort() == Type.OBJECT || destinationComponentType.getSort() == Type.ARRAY;
+				if (sourceReferenceArray != destinationReferenceArray || !sourceReferenceArray && !sourceComponentType.equals(destinationComponentType))
+					throw new ArrayStoreException();
+
 				// Check for out-of-bounds copy ranges. The JVM checks for negative values first, then overflows.
 				if (sourcePosition < 0
 						|| destinationPosition < 0
@@ -1782,14 +1802,6 @@ public class InstanceFactory extends BasicLookupUtils {
 						|| (long) sourcePosition + length > sourceLength
 						|| (long) destinationPosition + length > destinationLength)
 					throw new ArrayIndexOutOfBoundsException();
-
-				// Primitive arrays require exact component types while reference elements are checked individually.
-				Type sourceComponentType = Types.undimension(source.type());
-				Type destinationComponentType = Types.undimension(destination.type());
-				boolean sourceReferenceArray = sourceComponentType.getSort() == Type.OBJECT || sourceComponentType.getSort() == Type.ARRAY;
-				boolean destinationReferenceArray = destinationComponentType.getSort() == Type.OBJECT || destinationComponentType.getSort() == Type.ARRAY;
-				if (sourceReferenceArray != destinationReferenceArray || !sourceReferenceArray && !sourceComponentType.equals(destinationComponentType))
-					throw new ArrayStoreException();
 
 				// Snapshot the source before constructing the destination so overlaps have std::memmove semantics.
 				List<ReValue> copiedValues = new ArrayList<>(length);
@@ -1873,7 +1885,9 @@ public class InstanceFactory extends BasicLookupUtils {
 
 		// The parallel variants produce the same results as the sequential sorts, so they share the same handlers.
 		for (String method : List.of("sort", "parallelSort")) {
-			for (String element : List.of("B", "C", "S", "I", "J", "F", "D", "Ljava/lang/Object;")) {
+			// The generic parallel sort erases its element type to 'Comparable', unlike the sequential one.
+			String referenceElement = method.equals("sort") ? "Ljava/lang/Object;" : "Ljava/lang/Comparable;";
+			for (String element : List.of("B", "C", "S", "I", "J", "F", "D", referenceElement)) {
 				String array = "[" + element;
 				registerStaticMethodHandler("java/util/Arrays", method, "(" + array + ")V", (frame, interpreter, instruction, args) -> {
 					sortArray(frame, instruction, args.getFirst(), null, null, null);
@@ -2128,6 +2142,19 @@ public class InstanceFactory extends BasicLookupUtils {
 	                                       @Nullable ReValue fromValue,
 	                                       @Nullable ReValue toValue,
 	                                       @Nonnull ReValue value) throws AnalyzerException {
+		// Host-backed arrays are updated in place, and the JDK performs the store check.
+		if (hostReferenceArray(arrayValue) instanceof Object[] hostObjects) {
+			int from = fromValue == null ? 0 : requireIndex(fromValue, instruction, "Arrays.fill from index");
+			int to = toValue == null ? hostObjects.length : requireIndex(toValue, instruction, "Arrays.fill to index");
+			checkRange(hostObjects.length, from, to);
+			if (from < to) {
+				if (!(value instanceof ObjectValue object) || !object.isNull() && !object.hasKnownValue())
+					throw new AnalyzerException(instruction, "Array store of an unknown reference value");
+				Arrays.fill(hostObjects, from, to, toHostObject(value));
+			}
+			return;
+		}
+
 		ArrayValue array = requireKnownArray(instruction, arrayValue);
 		int length = array.getFirstDimensionLength().getAsInt();
 		int from = fromValue == null ? 0 : requireIndex(fromValue, instruction, "Arrays.fill from index");
@@ -2181,15 +2208,24 @@ public class InstanceFactory extends BasicLookupUtils {
 	                                       @Nullable ReValue fromValue,
 	                                       @Nullable ReValue toValue,
 	                                       @Nullable ReValue comparator) throws AnalyzerException {
+		// A null comparator selects natural ordering.
+		if (comparator != null && !(comparator instanceof ObjectValue object && object.isNull()))
+			throw new AnalyzerException(instruction, "Arrays.sort with a non-null Comparator is not modeled");
+
+		// Host-backed arrays are sorted in place.
+		if (hostReferenceArray(arrayValue) instanceof Object[] hostObjects) {
+			int from = fromValue == null ? 0 : requireIndex(fromValue, instruction, "Arrays.sort from index");
+			int to = toValue == null ? hostObjects.length : requireIndex(toValue, instruction, "Arrays.sort to index");
+			checkRange(hostObjects.length, from, to);
+			Arrays.sort(hostObjects, from, to);
+			return;
+		}
+
 		ArrayValue array = requireKnownArray(instruction, arrayValue);
 		int length = array.getFirstDimensionLength().getAsInt();
 		int from = fromValue == null ? 0 : requireIndex(fromValue, instruction, "Arrays.sort from index");
 		int to = toValue == null ? length : requireIndex(toValue, instruction, "Arrays.sort to index");
 		checkRange(length, from, to);
-
-		// A null comparator selects natural ordering.
-		if (comparator != null && !(comparator instanceof ObjectValue object && object.isNull()))
-			throw new AnalyzerException(instruction, "Arrays.sort with a non-null Comparator is not modeled");
 
 		// Sorting fewer than two elements makes no comparisons, so the JDK never reads their contents.
 		int count = to - from;
@@ -2213,6 +2249,16 @@ public class InstanceFactory extends BasicLookupUtils {
 			// The JDK sorts in place, so a comparison that throws leaves the range partly reordered. Keep that state.
 			replaceElements(frame, array, from, to, index -> values[order[index - from]]);
 		}
+	}
+
+	/**
+	 * @return The host array backing the value, or {@code null} when it is not host-backed.
+	 */
+	@Nullable
+	private static Object hostReferenceArray(@Nonnull ReValue value) {
+		if (value instanceof InstancedObjectValue<?> instanced && instanced.getRealInstance() instanceof Object[] array)
+			return array;
+		return null;
 	}
 
 	/**
@@ -2659,7 +2705,52 @@ public class InstanceFactory extends BasicLookupUtils {
 	 */
 	private static void replaceByteArrayContents(@Nonnull ReFrame frame, @Nonnull ReValue original,
 	                                             @Nonnull byte[] hostContents, int offset, int length) {
-		// Host-backed arrays already contain the bytes written by the host call.
+		replaceArrayContents(frame, original, hostContents.length, offset, length, index -> i(hostContents[index]));
+	}
+
+	/**
+	 * Replace the known portion of an evaluator char array with host-written chars.
+	 *
+	 * @param frame
+	 * 		Active evaluator frame.
+	 * @param original
+	 * 		Original evaluator array.
+	 * @param hostContents
+	 * 		Host array containing the updated chars.
+	 * @param offset
+	 * 		First destination index to copy.
+	 * @param length
+	 * 		Maximum number of chars to copy.
+	 */
+	private static void replaceCharArrayContents(@Nonnull ReFrame frame, @Nonnull ReValue original,
+	                                             @Nonnull char[] hostContents, int offset, int length) {
+		replaceArrayContents(frame, original, hostContents.length, offset, length, index -> c(hostContents[index]));
+	}
+
+	/**
+	 * Copies a collection into an evaluator array, updating the array when it is large enough to hold the contents.
+	 *
+	 * @param frame
+	 * 		Active evaluator frame.
+	 * @param receiver
+	 * 		Collection to copy.
+	 * @param destinationValue
+	 * 		Evaluator array to copy into.
+	 *
+	 * @return The destination array if the contents fit, otherwise a new array holding them.
+	 */
+	@Nonnull
+	private static ReValue toArrayInto(@Nonnull ReFrame frame, @Nonnull Collection<?> receiver, @Nonnull ReValue destinationValue) {
+		Object[] destination = toHostObjectArray(destinationValue);
+		Object[] result = receiver.toArray(destination);
+		if (result == destination)
+			replaceArrayContents(frame, destinationValue, destination.length, 0, destination.length, index -> fromHostObject(destination[index]));
+		return fromHostObject(result);
+	}
+
+	private static void replaceArrayContents(@Nonnull ReFrame frame, @Nonnull ReValue original, int hostLength,
+	                                         int offset, int length, @Nonnull IntFunction<ReValue> hostElement) {
+		// Host-backed arrays already contain the values written by the host call.
 		if (!(original instanceof ArrayValue array))
 			return;
 
@@ -2672,12 +2763,12 @@ public class InstanceFactory extends BasicLookupUtils {
 
 		// Clamp the copied range so malformed host results cannot escape the modeled array.
 		int start = Math.max(0, offset);
-		int end = (int) Math.min(Math.min((long) originalLength, hostContents.length), (long) start + length);
+		int end = (int) Math.min(Math.min((long) originalLength, hostLength), (long) start + length);
 		if (start >= end)
 			return;
 
 		ArrayValue replacement = new ArrayValueImpl(array.type(), array.nullness(), originalLength,
-				index -> index >= start && index < end ? i(hostContents[index]) : array.getValue(index));
+				index -> index >= start && index < end ? hostElement.apply(index) : array.getValue(index));
 		frame.replaceValue(original, replacement);
 	}
 

@@ -6,6 +6,7 @@ import org.objectweb.asm.Type;
 import software.coley.recaf.util.Types;
 import software.coley.recaf.util.analysis.Nullness;
 import software.coley.recaf.util.analysis.value.IllegalValueException;
+import software.coley.recaf.util.analysis.value.ObjectValue;
 import software.coley.recaf.util.analysis.value.ReValue;
 import software.coley.recaf.util.analysis.value.impl.ArrayValueImpl;
 import software.coley.recaf.util.analysis.value.impl.BoxedBooleanValueImpl;
@@ -127,10 +128,20 @@ public class InstancedObjectValue<T> extends ObjectValueImpl {
 			}
 			if (type.getSort() == Type.ARRAY) {
 				Type componentType = Types.undimension(type);
-				return new ArrayValueImpl(type, Nullness.NOT_NULL, Array.getLength(instance), i -> unmap(componentType, Array.get(instance, i)));
+				return new ArrayValueImpl(type, Nullness.NOT_NULL, Array.getLength(instance), i -> unmapElement(componentType, Array.get(instance, i)));
 			}
 		} catch (IllegalValueException _) {}
 		return null;
+	}
+
+	@Nonnull
+	private static ReValue unmapElement(@Nonnull Type componentType, @Nullable Object element) {
+		// Array contents must always be values, even for elements that are null or have no modeled representation.
+		if (element == null)
+			return ObjectValue.VAL_OBJECT_NULL;
+		Type type = Types.isPrimitive(componentType) ? componentType : Type.getType(element.getClass());
+		ReValue unmapped = unmap(type, element);
+		return unmapped != null ? unmapped : new InstancedObjectValue<>(element);
 	}
 
 	@Override
