@@ -450,10 +450,8 @@ public class Evaluator {
 			Type parameterType = parameters.get(i).type();
 			if (parameterType == null)
 				return EvaluationResult.cannotEvaluate("Unknown passed parameter type at index " + i);
-			int expectedSort = argumentTypes[i].getSort();
-			int actualSort = parameterType.getSort();
-			if (expectedSort != actualSort && !(expectedSort <= Type.INT && actualSort < Type.INT))
-				return EvaluationResult.cannotEvaluate("Mismatched parameter type at index " + i);
+			if (parameterKind(argumentTypes[i]) != parameterKind(parameterType))
+				return EvaluationResult.cannotEvaluate("Mismatched parameter kind at index " + i);
 		}
 
 		// Instance methods need a concrete receiver ("this" reference) before their local frame is created.
@@ -1436,6 +1434,20 @@ public class Evaluator {
 					});
 	}
 
+	/**
+	 * @param type
+	 * 		Type of a method parameter or of the value passed to it.
+	 *
+	 * @return Sort that groups types the JVM passes interchangeably.
+	 * Small integer types are all {@code int}s on the stack, and references may be objects or arrays.
+	 */
+	private static int parameterKind(@Nonnull Type type) {
+		int sort = type.getSort();
+		if (sort >= Type.BOOLEAN && sort <= Type.INT)
+			return Type.INT;
+		if (sort == Type.ARRAY)
+			return Type.OBJECT;
+		return sort;
 	/** Frame extension to support control flow processing of this evaluator. */
 	private class ExecutingFrame extends ReFrame implements Opcodes {
 		@Nullable
