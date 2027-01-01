@@ -709,6 +709,7 @@ public class ReInterpreter extends Interpreter<ReValue> implements Opcodes {
 		// Convert type1 to its element type and array dimension. Arrays of primitive values are seen as
 		// Object arrays with one dimension less. Hence, the element type is always of Type.OBJECT sort.
 		int dim1 = 0;
+		boolean anyArray = type1.getSort() == Type.ARRAY || type2.getSort() == Type.ARRAY;
 		if (type1.getSort() == Type.ARRAY) {
 			dim1 = type1.getDimensions();
 			type1 = type1.getElementType();
@@ -735,7 +736,10 @@ public class ReInterpreter extends Interpreter<ReValue> implements Opcodes {
 
 		// If the dimensions are the same, and there is no array aspect of these values
 		// then we want to merge the values in such a way that tracks state if possible.
-		if (dim1 == 0) {
+		//
+		// Arrays of primitives have been reduced to plain objects above, so they must be excluded as their
+		// contents and types are not compatible with each other.
+		if (dim1 == 0 && !anyArray) {
 			try {
 				if (isAssignableFrom(type1, type2))
 					return value1.mergeWith(value2);
