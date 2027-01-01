@@ -48,8 +48,7 @@ public final class IOUtil {
 	/**
 	 * Deny all constructions.
 	 */
-	private IOUtil() {
-	}
+	private IOUtil() {}
 
 	/**
 	 * Quietly closes a resource.
@@ -210,9 +209,8 @@ public final class IOUtil {
 	 */
 	@Nonnull
 	public static BufferedReader toBufferedReader(Reader reader, char[] buf) {
-		if (reader instanceof BufferedReader) {
-			return (BufferedReader) reader;
-		}
+		if (reader instanceof BufferedReader br)
+			return br;
 		BufferedReader br = new BufferedReader(reader, 1);
 		UnsafeIO.setReaderBuffer(br, buf);
 		return br;
@@ -230,9 +228,7 @@ public final class IOUtil {
 	 */
 	@Nonnull
 	public static BufferedReader toBufferedReader(Reader reader, int bufferSize) {
-		return reader instanceof BufferedReader
-				? (BufferedReader) reader
-				: new BufferedReader(reader, bufferSize);
+		return reader instanceof BufferedReader br ? br : new BufferedReader(reader, bufferSize);
 	}
 
 	/**
@@ -247,9 +243,7 @@ public final class IOUtil {
 	 */
 	@Nonnull
 	public static BufferedReader toBufferedReader(Reader reader) {
-		return reader instanceof BufferedReader
-				? (BufferedReader) reader
-				: new BufferedReader(reader, BUFFER_SIZE);
+		return reader instanceof BufferedReader br ? br : new BufferedReader(reader, BUFFER_SIZE);
 	}
 
 	/**
@@ -413,8 +407,9 @@ public final class IOUtil {
 	 */
 	@Nullable
 	public static String getExtension(String path) {
+		int nameStart = Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\')) + 1;
 		int dotIndex = path.lastIndexOf('.');
-		if (dotIndex > 0 && dotIndex < path.length() - 1) {
+		if (dotIndex > nameStart && dotIndex < path.length() - 1) {
 			return path.substring(dotIndex + 1);
 		} else {
 			return null;
@@ -508,9 +503,8 @@ public final class IOUtil {
 	 */
 	public static void copy(Reader reader, Writer writer, char[] buf) throws IOException {
 		int r;
-		while ((r = reader.read(buf)) != -1) {
+		while ((r = reader.read(buf)) != -1)
 			writer.write(buf, 0, r);
-		}
 	}
 
 	/**
@@ -740,13 +734,13 @@ public final class IOUtil {
 	public static void cleanDirectory(Path path) throws IOException {
 		Files.walkFileTree(path, new SimpleFileVisitor<>() {
 			@Override
-			public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) throws IOException {
+			public FileVisitResult visitFile(@Nonnull Path file, @Nonnull BasicFileAttributes attrs) throws IOException {
 				Files.delete(file);
 				return FileVisitResult.CONTINUE;
 			}
 
 			@Override
-			public FileVisitResult postVisitDirectory(Path dir, IOException exc) throws IOException {
+			public FileVisitResult postVisitDirectory(@Nonnull Path dir, IOException exc) throws IOException {
 				Files.delete(dir);
 				return FileVisitResult.CONTINUE;
 			}
@@ -764,9 +758,8 @@ public final class IOUtil {
 			if (isOnDefaultFileSystem(path)) {
 				deleteQuietly(path.toFile());
 			} else {
-				if (Files.isDirectory(path)) {
+				if (Files.isDirectory(path))
 					cleanDirectory(path);
-				}
 				Files.deleteIfExists(path);
 			}
 		} catch (IOException ignored) {
