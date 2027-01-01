@@ -17,6 +17,7 @@ import software.coley.recaf.util.analysis.value.impl.BoxedLongValueImpl;
 import software.coley.recaf.util.analysis.value.impl.BoxedShortValueImpl;
 import software.coley.recaf.util.analysis.value.impl.ObjectValueBoxImpl;
 
+import java.nio.charset.Charset;
 import java.util.OptionalInt;
 
 import static software.coley.recaf.util.Types.*;
@@ -165,7 +166,7 @@ public final class Values {
 
 	/**
 	 * @param value
-	 * 		Value to convert.
+	 * 		Object value to convert.
 	 *
 	 * @return Raw object representation of the value.
 	 */
@@ -180,6 +181,98 @@ public final class Values {
 			case InstancedObjectValue<?> instanced when instanced.getRealInstance() != null ->
 					(T) instanced.getRealInstance();
 			default -> throw new IllegalArgumentException("Unsupported object unwrap: " + value);
+		};
+	}
+
+	/**
+	 * @param value
+	 * 		Value to convert.
+	 * @param type
+	 * 		Expected type of the value.
+	 *
+	 * @return Raw object representation of the value.
+	 * Primitive values are boxed, and arrays are converted to their host representation.
+	 *
+	 * @throws IllegalArgumentException
+	 * 		When the value is not a known value of the expected type.
+	 */
+	@Nullable
+	@SuppressWarnings("OptionalGetWithoutIsPresent")
+	public static Object asTypedObject(@Nonnull ReValue value, @Nonnull Class<?> type) {
+		if (type.isPrimitive()) {
+			if (!value.hasKnownValue())
+				throw new IllegalArgumentException("Expected known primitive value: " + value);
+			return switch (value) {
+				case IntValue v when type == boolean.class -> v.value().getAsInt() != 0;
+				case IntValue v when type == byte.class -> (byte) v.value().getAsInt();
+				case IntValue v when type == char.class -> (char) v.value().getAsInt();
+				case IntValue v when type == short.class -> (short) v.value().getAsInt();
+				case IntValue v when type == int.class -> v.value().getAsInt();
+				case LongValue v -> v.value().getAsLong();
+				case FloatValue v -> (float) v.value().getAsDouble();
+				case DoubleValue v -> v.value().getAsDouble();
+				default -> throw new IllegalStateException("Result " + value + " does not match " + type);
+			};
+		}
+		if (!(value instanceof ObjectValue object))
+			throw new IllegalStateException("Result " + value + " does not match " + type);
+		if (object.isNull())
+			return null;
+		if (!value.hasKnownValue())
+			throw new IllegalArgumentException("Expected known object value: " + value);
+		if (value instanceof StringValue string)
+			return string.getText().orElse(null);
+		if (value instanceof ArrayValue array) {
+			return switch (type.getComponentType().getName()) {
+				case "boolean" -> asBooleanArray(array);
+				case "byte" -> asByteArray(array);
+				case "char" -> asCharArray(array);
+				case "short" -> asShortArray(array);
+				case "int" -> asIntArray(array);
+				case "long" -> asLongArray(array);
+				case "float" -> asFloatArray(array);
+				case "double" -> asDoubleArray(array);
+				case "java.lang.String" -> asStringArray(array);
+				default -> asObjectArray(array);
+			};
+		}
+		return asObject(object);
+	}
+
+	/**
+	 * @param value
+	 * 		Value to convert.
+	 * @param type
+	 * 		Expected type of the value.
+	 *
+	 * @return Wrapped representation of the value.
+	 */
+	@Nonnull
+	public static ReValue toValue(@Nullable Object value, @Nonnull Class<?> type) {
+		return switch (value) {
+			case null -> ObjectValue.VAL_OBJECT_NULL;
+			case Boolean b when type == boolean.class -> toBooleanValue(b);
+			case Boolean b -> new BoxedBooleanValueImpl(b);
+			case Byte b when type == byte.class -> toByteValue(b);
+			case Character c when type == char.class -> toCharValue(c);
+			case Short s when type == short.class -> toShortValue(s);
+			case Integer i when type == int.class -> toIntValue(i);
+			case Long l when type == long.class -> toLongValue(l);
+			case Float f when type == float.class -> toFloatValue(f);
+			case Double d when type == double.class -> toDoubleValue(d);
+			case Charset c -> new InstancedObjectValue<>(c);
+			case boolean[] a -> toBooleanArrayValue(a);
+			case byte[] a -> toByteArrayValue(a);
+			case char[] a -> toCharArrayValue(a);
+			case short[] a -> toShortArrayValue(a);
+			case int[] a -> toIntArrayValue(a);
+			case long[] a -> toLongArrayValue(a);
+			case float[] a -> toFloatArrayValue(a);
+			case double[] a -> toDoubleArrayValue(a);
+			case String[] a -> toStringArrayValue(a);
+			case CharSequence[] a -> toCharSequenceArrayValue(a);
+			case Object[] a -> toObjectArrayValue(a);
+			default -> toObjectValue(value);
 		};
 	}
 
