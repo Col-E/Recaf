@@ -58,6 +58,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.OptionalInt;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -493,16 +494,7 @@ public class Evaluator {
 					pc = frame.evaluate(executedInstruction, interpreter);
 
 					// Notify observers after state changes so they see the completed instruction.
-					if (!listeners.isEmpty())
-						Unchecked.checkedForEach(listeners,
-								listener -> listener.onInstruction(classNode, methodNode, executedInstruction, frame),
-								(listener, error) -> {
-									logger.error("Listener {} failed to observe instruction {} in {}.{}{}",
-											listener.getClass().getName(),
-											JvmPrinterUtil.toString(executedInstruction),
-											classNode.name, methodNode.name, methodNode.desc,
-											error);
-								});
+					notifyInstruction(classNode, methodNode, executedInstruction, frame);
 
 					// Check for a return value after the instruction executes, since the instruction may have been a return.
 					ReValue retVal = frame.returnValue;
@@ -785,15 +777,7 @@ public class Evaluator {
 				pc = frame.evaluate(executedInstruction, interpreter);
 
 				// Notify observers after state changes so they see the completed instruction.
-				if (!listeners.isEmpty())
-					Unchecked.checkedForEach(listeners,
-							listener -> listener.onInstruction(null, null, executedInstruction, frame),
-							(listener, error) -> {
-								logger.error("Listener {} failed to observe instruction {} in block evaluation",
-										listener.getClass().getName(),
-										JvmPrinterUtil.toString(executedInstruction),
-										error);
-							});
+				notifyInstruction(null, null, executedInstruction, frame);
 
 				// Check for a return value after the instruction executes, since the instruction may have been a return.
 				if (frame.returnValue != null)
@@ -808,6 +792,7 @@ public class Evaluator {
 				// If there is no next instruction from the given block, then control flow has exited the block.
 				// The intended use case for this is to be given incomplete segments of code and see what's on the
 				// top at the end, so we will yield that here.
+				notifyInstruction(null, null, pc, frame); // Need to notify the last instruction since evaluate threw before notifying.
 				return new EvaluationYieldResult(frame.getStack(frame.getStackSize() - 1));
 			} catch (ExceptionHandler.ThrownException e) {
 				return new EvaluationThrowsResult(e.getExceptionValue());
@@ -1147,8 +1132,8 @@ public class Evaluator {
 				String candidateName = candidate.classNode().name;
 				String otherName = other.classNode().name;
 				boolean assignable = assignableSupertypesByChild == null
-						? interpreter.isAssignableFrom(candidateName, otherName)
-						: assignableSupertypesByChild.computeIfAbsent(otherName, interpreter::getAssignableSupertypes).contains(candidateName);
+						? interpreter.isAssignableFrom(otherName, candidateName)
+						: assignableSupertypesByChild.computeIfAbsent(candidateName, interpreter::getAssignableSupertypes).contains(otherName);
 				if (!assignable) {
 					isMostSpecific = false;
 					break;
@@ -1384,6 +1369,31 @@ public class Evaluator {
 	}
 
 	/**
+	 * Notifies listeners that an instruction has been executed.
+	 *
+	 * @param classNode
+	 * 		Class defining the executed instruction, or {@code null} for block evaluation.
+	 * @param methodNode
+	 * 		Method defining the executed instruction, or {@code null} for block evaluation.
+	 * @param instruction
+	 * 		Instruction that was executed.
+	 * @param frame
+	 * 		Frame state after the instruction was executed.
+	 */
+	private void notifyInstruction(@Nullable ClassNode classNode, @Nullable MethodNode methodNode,
+	                               @Nonnull AbstractInsnNode instruction, @Nonnull ReFrame frame) {
+		if (!listeners.isEmpty())
+			Unchecked.checkedForEach(listeners,
+					listener -> listener.onInstruction(classNode, methodNode, instruction, frame),
+					(listener, error) -> {
+						String location = classNode == null || methodNode == null ? "block evaluation" :
+								classNode.name + '.' + methodNode.name + methodNode.desc;
+						logger.error("Listener {} failed to observe instruction {} in {}",
+								listener.getClass().getName(), JvmPrinterUtil.toString(instruction), location, error);
+					});
+	}
+
+	/**
 	 * Notifies listeners that a workspace method has begun evaluation.
 	 *
 	 * @param classNode
@@ -1478,6 +1488,8 @@ public class Evaluator {
 		if (sort == Type.ARRAY)
 			return Type.OBJECT;
 		return sort;
+	}
+
 	/** Frame extension to support control flow processing of this evaluator. */
 	private class ExecutingFrame extends ReFrame implements Opcodes {
 		@Nullable
