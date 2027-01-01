@@ -223,20 +223,52 @@ public final class Values {
 		if (value instanceof StringValue string)
 			return string.getText().orElse(null);
 		if (value instanceof ArrayValue array) {
-			return switch (type.getComponentType().getName()) {
-				case "boolean" -> asBooleanArray(array);
-				case "byte" -> asByteArray(array);
-				case "char" -> asCharArray(array);
-				case "short" -> asShortArray(array);
-				case "int" -> asIntArray(array);
-				case "long" -> asLongArray(array);
-				case "float" -> asFloatArray(array);
-				case "double" -> asDoubleArray(array);
-				case "java.lang.String" -> asStringArray(array);
-				default -> asObjectArray(array);
-			};
+			return asHostArray(array, type.isArray() ?
+					type.getComponentType().getName() :
+					arrayComponentName(array));
 		}
+
 		return asObject(object);
+	}
+
+	/**
+	 * @param array
+	 * 		Array value to convert.
+	 * @param componentName
+	 * 		Name of the array component type.
+	 *
+	 * @return Host representation of the array, or {@code null} if the array is not a known value.
+	 */
+	@Nullable
+	private static Object asHostArray(@Nonnull ArrayValue array, @Nonnull String componentName) {
+		return switch (componentName) {
+			case "boolean" -> asBooleanArray(array);
+			case "byte" -> asByteArray(array);
+			case "char" -> asCharArray(array);
+			case "short" -> asShortArray(array);
+			case "int" -> asIntArray(array);
+			case "long" -> asLongArray(array);
+			case "float" -> asFloatArray(array);
+			case "double" -> asDoubleArray(array);
+			case "java.lang.String" -> asStringArray(array);
+			default -> asObjectArray(array);
+		};
+	}
+
+	/**
+	 * @param array
+	 * 		Array value to get the component type of.
+	 *
+	 * @return Component type name of the array.
+	 * Multidimensional arrays are empty  strings, so that {@link #asHostArray(ArrayValue, String)}
+	 * delegates to {@link #asObjectArray(ReValue)}.
+	 */
+	@Nonnull
+	private static String arrayComponentName(@Nonnull ArrayValue array) {
+		Type arrayType = array.type();
+		if (arrayType.getDimensions() != 1)
+			return ""; // See the switch in asHostArray? We want to hit the default case for multidimensional arrays.
+		return arrayType.getElementType().getClassName();
 	}
 
 	/**
@@ -950,7 +982,9 @@ public final class Values {
 		Object[] objects = new Object[length];
 		for (int i = 0; i < length; i++) {
 			ReValue element = value.getValue(i);
-			if (element instanceof ObjectValue objectValue && objectValue.hasKnownValue())
+			if (element instanceof ArrayValue nested)
+				objects[i] = asHostArray(nested, arrayComponentName(nested));
+			else if (element instanceof ObjectValue objectValue && objectValue.hasKnownValue())
 				objects[i] = asObject(objectValue);
 		}
 		return objects;
