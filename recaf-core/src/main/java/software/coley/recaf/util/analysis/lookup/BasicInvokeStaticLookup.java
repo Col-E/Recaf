@@ -624,5 +624,18 @@ public class BasicInvokeStaticLookup extends BasicLookupUtils implements InvokeS
 				METHODS.put(key.replace("/Math.", "/StrictMath."), e.getValue());
 			}
 		});
+
+		// These 'Math' methods can differ from 'StrictMath' in the last digits, so they cannot be shared.
+		METHODS.put("java/lang/StrictMath.sin(D)D", (Func_1<DoubleValue>) (a) -> d(StrictMath.sin(d(a))));
+		METHODS.put("java/lang/StrictMath.cos(D)D", (Func_1<DoubleValue>) (a) -> d(StrictMath.cos(d(a))));
+		METHODS.put("java/lang/StrictMath.tan(D)D", (Func_1<DoubleValue>) (a) -> d(StrictMath.tan(d(a))));
+		METHODS.put("java/lang/StrictMath.exp(D)D", (Func_1<DoubleValue>) (a) -> d(StrictMath.exp(d(a))));
+		METHODS.put("java/lang/StrictMath.log(D)D", (Func_1<DoubleValue>) (a) -> d(StrictMath.log(d(a))));
+		METHODS.put("java/lang/StrictMath.log10(D)D", (Func_1<DoubleValue>) (a) -> d(StrictMath.log10(d(a))));
+		METHODS.put("java/lang/StrictMath.cbrt(D)D", (Func_1<DoubleValue>) (a) -> d(StrictMath.cbrt(d(a))));
+		METHODS.put("java/lang/StrictMath.sinh(D)D", (Func_1<DoubleValue>) (a) -> d(StrictMath.sinh(d(a))));
+		METHODS.put("java/lang/StrictMath.cosh(D)D", (Func_1<DoubleValue>) (a) -> d(StrictMath.cosh(d(a))));
+		METHODS.put("java/lang/StrictMath.tanh(D)D", (Func_1<DoubleValue>) (a) -> d(StrictMath.tanh(d(a))));
+		METHODS.put("java/lang/StrictMath.pow(DD)D", (Func_2<DoubleValue, DoubleValue>) (a, b) -> d(StrictMath.pow(d(a), d(b))));
 	}
 }
