@@ -83,7 +83,7 @@ public class ArrayValueImpl implements ArrayValue {
 			throw new IllegalStateException("Non-array type passed to array-value");
 		this.type = type;
 		this.nullness = nullness;
-		if (length >= 0) {
+		if (length >= 0 && length <= MAX_TRACKED_LENGTH) {
 			this.length = OptionalInt.of(length);
 			this.contents = new ArrayList<>(length);
 			boolean containsTrackedArray = false;
@@ -94,7 +94,7 @@ public class ArrayValueImpl implements ArrayValue {
 			}
 			this.containsSubArray = containsTrackedArray;
 		} else {
-			// Array length is negative. So we have two possibilities:
+			// Array length is too large to track, or is negative. For the negative case we have two possibilities:
 			// - We have a bug in our stack evaluation
 			// - We are looking at obfuscated code intentionally trying to throw exceptions
 			this.length = OptionalInt.empty();

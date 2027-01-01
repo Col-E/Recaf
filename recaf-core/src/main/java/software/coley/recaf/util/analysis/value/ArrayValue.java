@@ -15,6 +15,9 @@ import java.util.Arrays;
  * @author Matt Coley
  */
 public interface ArrayValue extends ArrayValueOps {
+	/** Cap on the length of arrays that can be tracked, to constrain memory so we don't OOM on some edge cases. */
+	int MAX_TRACKED_LENGTH = 1 << 20;
+
 	ArrayValue VAL_BOOLEANS = new ArrayValueImpl(Types.ARRAY_1D_BOOLEAN, Nullness.NOT_NULL);
 	ArrayValue VAL_BOOLEANS_NULL = new ArrayValueImpl(Types.ARRAY_1D_BOOLEAN, Nullness.NULL);
 	ArrayValue VAL_BOOLEANS_MAYBE_NULL = new ArrayValueImpl(Types.ARRAY_1D_BOOLEAN, Nullness.UNKNOWN);
@@ -100,6 +103,15 @@ public interface ArrayValue extends ArrayValueOps {
 		int length = dimensions[0];
 		if (dimensions.length == 1)
 			return of(type, Nullness.NOT_NULL, length);
+
+		// The contents of each nested array are tracked, so the total of all elements must be within reason.
+		long elements = 1;
+		for (int dimension : dimensions) {
+			elements *= Math.max(1, dimension);
+			if (elements > MAX_TRACKED_LENGTH)
+				return of(type, Nullness.NOT_NULL);
+		}
+
 		return new ArrayValueImpl(type, Nullness.NOT_NULL, length,
 				i -> multiANewArray(Types.undimension(type), Arrays.copyOfRange(dimensions, 1, dimensions.length))
 		);
