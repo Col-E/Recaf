@@ -7,6 +7,7 @@ import software.coley.recaf.util.Types;
 import software.coley.recaf.util.analysis.Nullness;
 import software.coley.recaf.util.analysis.eval.InstancedObjectValue;
 import software.coley.recaf.util.analysis.value.impl.ArrayValueImpl;
+import software.coley.recaf.util.analysis.value.impl.BoxedBooleanValueImpl;
 import software.coley.recaf.util.analysis.value.impl.BoxedByteValueImpl;
 import software.coley.recaf.util.analysis.value.impl.BoxedCharacterValueImpl;
 import software.coley.recaf.util.analysis.value.impl.BoxedDoubleValueImpl;
@@ -292,6 +293,7 @@ public final class Values {
 		return switch (value) {
 			case null -> ObjectValue.VAL_OBJECT_NULL;
 			case CharSequence sequence -> toStringValue(sequence);
+			case Boolean bool -> new BoxedBooleanValueImpl(bool);
 			case Character character -> new BoxedCharacterValueImpl(character);
 			case Integer number -> new BoxedIntegerValueImpl(number);
 			case Long number -> new BoxedLongValueImpl(number);
