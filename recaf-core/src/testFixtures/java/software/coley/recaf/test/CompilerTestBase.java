@@ -3,6 +3,8 @@ package software.coley.recaf.test;
 import jakarta.annotation.Nonnull;
 import jakarta.annotation.Nullable;
 import me.darknet.assembler.ast.ASTElement;
+import me.darknet.assembler.backend.dalvik.DalvikClassRepresentation;
+import me.darknet.assembler.backend.dalvik.compile.DalvikCompileResult;
 import me.darknet.assembler.backend.jvm.compile.JavaClassRepresentation;
 import me.darknet.assembler.backend.jvm.compile.JavaCompileResult;
 import me.darknet.assembler.error.Diagnostic;
@@ -11,6 +13,7 @@ import me.darknet.assembler.parser.Token;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.objectweb.asm.tree.ClassNode;
+import software.coley.recaf.info.AndroidClassInfo;
 import software.coley.recaf.info.JvmClassInfo;
 import software.coley.recaf.info.StubClassInfo;
 import software.coley.recaf.info.builder.JvmClassInfoBuilder;
@@ -18,6 +21,7 @@ import software.coley.recaf.info.member.MethodMember;
 import software.coley.recaf.path.ClassMemberPathNode;
 import software.coley.recaf.path.ClassPathNode;
 import software.coley.recaf.path.PathNodes;
+import software.coley.recaf.services.assembler.AndroidAssemblerPipeline;
 import software.coley.recaf.services.assembler.AssemblerPipelineManager;
 import software.coley.recaf.services.assembler.JvmAssemblerPipeline;
 import software.coley.recaf.services.compile.CompilerDiagnostic;
@@ -32,12 +36,15 @@ import software.coley.recaf.services.decompile.cfr.CfrDecompiler;
 import software.coley.recaf.services.workspace.WorkspaceManager;
 import software.coley.recaf.workspace.model.BasicWorkspace;
 import software.coley.recaf.workspace.model.Workspace;
+import software.coley.recaf.workspace.model.bundle.AndroidClassBundle;
+import software.coley.recaf.workspace.model.bundle.BasicAndroidClassBundle;
 import software.coley.recaf.workspace.model.bundle.JvmClassBundle;
 import software.coley.recaf.workspace.model.resource.WorkspaceResource;
 import software.coley.recaf.workspace.model.resource.WorkspaceResourceBuilder;
 
 import java.util.Arrays;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import java.util.stream.Collectors;
 
@@ -49,10 +56,13 @@ import static org.junit.jupiter.api.Assertions.fail;
 public class CompilerTestBase extends TestBase {
 	protected static final String CLASS_NAME = "Example";
 
-	private static JvmAssemblerPipeline assembler;
+	private static JvmAssemblerPipeline jvmAssembler;
+	private static AndroidAssemblerPipeline dexAssembler;
 	private static JavacCompiler javac;
 	private static JvmDecompiler decompiler;
 	private Workspace workspace;
+	private JvmClassBundle jvmBundle;
+	private AndroidClassBundle dexBundle;
 
 	@BeforeAll
 	static void setupServices() {
@@ -62,24 +72,34 @@ public class CompilerTestBase extends TestBase {
 
 	@BeforeEach
 	void setupWorkspace() {
-		workspace = new BasicWorkspace(new WorkspaceResourceBuilder().build());
+		dexBundle = new BasicAndroidClassBundle();
+		workspace = new BasicWorkspace(new WorkspaceResourceBuilder()
+				.withAndroidClassBundles(Map.of("classes.dex", dexBundle))
+				.build());
+		jvmBundle = workspace.getPrimaryResource().getJvmClassBundle();
 		workspaceManager.setCurrentIgnoringConditions(workspace);
-		assembler = recaf.get(AssemblerPipelineManager.class).newJvmAssemblerPipeline(workspace);
+		AssemblerPipelineManager pipelineManager = recaf.get(AssemblerPipelineManager.class);
+		jvmAssembler = pipelineManager.newJvmAssemblerPipeline(workspace);
+		dexAssembler = pipelineManager.newAndroidAssemblerPipeline(workspace);
 	}
 
 	protected void putClass(@Nullable String name, @Nullable Consumer<ClassNode> consumer) {
-		workspace.getPrimaryResource().getJvmClassBundle()
-				.put(TestClassUtils.createClass(name, consumer));
+		jvmBundle.put(TestClassUtils.createClass(name, consumer));
 	}
 
 	protected void clearClasses() {
-		workspace.getPrimaryResource().getJvmClassBundle().clear();
+		jvmBundle.clear();
+		dexBundle.clear();
 	}
 
 	@Nonnull
 	protected ClassPathNode classPath(@Nonnull String name) {
-		JvmClassBundle bundle = workspace.getPrimaryResource().getJvmClassBundle();
-		return PathNodes.classPath(workspace, workspace.getPrimaryResource(), bundle, get(name));
+		WorkspaceResource resource = workspace.getPrimaryResource();
+		AndroidClassInfo androidClass = dexBundle.get(name);
+		if (androidClass != null)
+			return PathNodes.classPath(workspace, resource, dexBundle, androidClass);
+		else
+			return PathNodes.classPath(workspace, resource, jvmBundle, get(name));
 	}
 
 	@Nonnull
@@ -93,7 +113,7 @@ public class CompilerTestBase extends TestBase {
 
 	@Nonnull
 	protected JvmClassInfo get(@Nonnull String className) {
-		JvmClassBundle bundle = workspace.getPrimaryResource().getJvmClassBundle();
+		JvmClassBundle bundle = jvmBundle;
 		JvmClassInfo cls = bundle.get(className);
 		if (cls == null)
 			fail("No class: " + className);
@@ -110,25 +130,23 @@ public class CompilerTestBase extends TestBase {
 
 	@Nonnull
 	protected String disassemble(boolean isFullBody) {
-		JvmClassBundle bundle = workspace.getPrimaryResource().getJvmClassBundle();
-		JvmClassInfo cls = bundle.get(CLASS_NAME);
+		JvmClassInfo cls = jvmBundle.get(CLASS_NAME);
 		return disassemble(cls, isFullBody);
 	}
 
 	@Nonnull
 	protected String disassemble(@Nonnull JvmClassInfo cls, boolean isFullBody) {
-		JvmClassBundle bundle = workspace.getPrimaryResource().getJvmClassBundle();
 		WorkspaceResource resource = workspace.getPrimaryResource();
 		Outcome<String> disassembly;
 		if (isFullBody) {
-			ClassPathNode path = PathNodes.classPath(workspace, resource, bundle, cls);
-			disassembly = assembler.disassemble(path);
+			ClassPathNode path = PathNodes.classPath(workspace, resource, jvmBundle, cls);
+			disassembly = jvmAssembler.disassemble(path);
 		} else {
 			MethodMember method = cls.getFirstDeclaredMethodByName("example");
 			if (method == null)
 				fail("Failed to find 'example' method, cannot disassemble");
-			ClassMemberPathNode path = PathNodes.memberPath(workspace, resource, bundle, cls, method);
-			disassembly = assembler.disassemble(path);
+			ClassMemberPathNode path = PathNodes.memberPath(workspace, resource, jvmBundle, cls, method);
+			disassembly = jvmAssembler.disassemble(path);
 		}
 
 		return requireSuccess(disassembly, "", "\n");
@@ -145,12 +163,11 @@ public class CompilerTestBase extends TestBase {
 				.build();
 		CompilerResult result = javac.compile(args, workspace, null);
 		WorkspaceResource resource = workspace.getPrimaryResource();
-		JvmClassBundle bundle = resource.getJvmClassBundle();
 		if (result.wasSuccess())
-			result.getCompilations().forEach((name, code) -> bundle.put(name, new JvmClassInfoBuilder(code).build()));
+			result.getCompilations().forEach((name, code) -> jvmBundle.put(name, new JvmClassInfoBuilder(code).build()));
 		else
 			fail("Failed to compile test input");
-		JvmClassInfo cls = bundle.get(CLASS_NAME);
+		JvmClassInfo cls = jvmBundle.get(CLASS_NAME);
 		return disassemble(cls, true);
 	}
 
@@ -169,8 +186,7 @@ public class CompilerTestBase extends TestBase {
 				.withDebugSourceName(debugInfo)
 				.build();
 		CompilerResult result = javac.compile(args, workspace, null);
-		WorkspaceResource resource = workspace.getPrimaryResource();
-		JvmClassBundle bundle = resource.getJvmClassBundle();
+		JvmClassBundle bundle = jvmBundle;
 		if (result.wasSuccess())
 			result.getCompilations().forEach((name, code) -> bundle.put(name, new JvmClassInfoBuilder(code).build()));
 		else
@@ -186,22 +202,39 @@ public class CompilerTestBase extends TestBase {
 	protected JvmClassInfo assemble(@Nonnull String body, boolean isFullBody) {
 		String assembly = fillAssemblyTemplate(body, isFullBody);
 		WorkspaceResource resource = workspace.getPrimaryResource();
-		JvmClassBundle bundle = resource.getJvmClassBundle();
-		ClassPathNode path = PathNodes.classPath(workspace, resource, bundle, new StubClassInfo(CLASS_NAME).asJvmClass());
-		JavaCompileResult result = requireSuccess(assembler.assembleSource(assembly, "<assembly>", path), "Errors assembling test input:\n - ", "\n - ");
+		ClassPathNode path = PathNodes.classPath(workspace, resource, jvmBundle, new StubClassInfo(CLASS_NAME).asJvmClass());
+		JavaCompileResult result = requireSuccess(jvmAssembler.assembleSource(assembly, "<assembly>", path), "Errors assembling test input:\n - ", "\n - ");
 		JavaClassRepresentation representation = result.representation();
 		if (representation == null)
 			fail("No assembler output for test case");
 		JvmClassInfo cls = new JvmClassInfoBuilder(representation.classFile()).build();
-		bundle.put(cls);
+		jvmBundle.put(cls);
+		return cls;
+	}
+
+	@Nonnull
+	protected AndroidClassInfo assembleAndroid(@Nonnull String source) {
+		String name = source.lines()
+				.filter(line -> line.strip().startsWith(".class "))
+				.findFirst()
+				.map(line -> line.substring(0, line.indexOf('{')).strip())
+				.map(declaration -> declaration.substring(declaration.lastIndexOf(' ') + 1))
+				.orElseGet(() -> fail("No class declaration in Android assembly:\n" + source));
+		ClassPathNode path = PathNodes.classPath(workspace, workspace.getPrimaryResource(), dexBundle, new StubClassInfo(name).asAndroidClass());
+		DalvikCompileResult result = requireSuccess(dexAssembler.assembleSource(source, "<assembly>", path), "Errors assembling Android test input '" + name + "':\n - ", "\n - ");
+		DalvikClassRepresentation representation = result.representation();
+		if (representation == null)
+			fail("No assembler output for Android test input '" + name + "'");
+		AndroidClassInfo cls = dexAssembler.getClassInfo(representation);
+		dexBundle.put(cls);
 		return cls;
 	}
 
 	@Nonnull
 	protected List<ASTElement> assembleAst(@Nonnull String body, boolean isFullBody) {
 		String assembly = fillAssemblyTemplate(body, isFullBody);
-		List<Token> tokens = requireSuccess(assembler.tokenize(assembly, "<assembly>"), "Errors tokenizing test input:\n - ", "\n - ");
-		return requireSuccess(assembler.fullParse(tokens), "Errors parsing test input:\n - ", "\n - ");
+		List<Token> tokens = requireSuccess(jvmAssembler.tokenize(assembly, "<assembly>"), "Errors tokenizing test input:\n - ", "\n - ");
+		return requireSuccess(jvmAssembler.fullParse(tokens), "Errors parsing test input:\n - ", "\n - ");
 	}
 
 	@Nonnull
