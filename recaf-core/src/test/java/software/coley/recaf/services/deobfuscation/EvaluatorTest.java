@@ -12,7 +12,10 @@ import org.objectweb.asm.tree.ClassNode;
 import org.objectweb.asm.tree.FieldInsnNode;
 import org.objectweb.asm.tree.FieldNode;
 import org.objectweb.asm.tree.InnerClassNode;
+import org.objectweb.asm.tree.InsnList;
 import org.objectweb.asm.tree.InsnNode;
+import org.objectweb.asm.tree.JumpInsnNode;
+import org.objectweb.asm.tree.LabelNode;
 import org.objectweb.asm.tree.LdcInsnNode;
 import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
@@ -3521,7 +3524,7 @@ public class EvaluatorTest extends TransformerTestBase {
 	@Test
 	void testWorkspaceClassInitializerFailurePropagates() {
 		// Compile class that fails during static initialization.
-		// The failure should propagate to the evaluator.
+		// The failure should propagate to the evaluator, wrapped in an initializer error like it is in the JVM.
 		compileFull("FailingState", """
 				public class FailingState {
 				    public static int VALUE;
@@ -3537,7 +3540,7 @@ public class EvaluatorTest extends TransformerTestBase {
 		EvaluationResult result = evaluateResult(compiled, "run", "()I", null, List.of(), true, get("FailingState"));
 		EvaluationThrowsResult thrown = assertInstanceOf(EvaluationThrowsResult.class, result);
 		ThrowableValue throwable = assertInstanceOf(ThrowableValue.class, thrown.exception());
-		assertEquals("java/lang/IllegalStateException", throwable.type().getInternalName());
+		assertEquals("java/lang/ExceptionInInitializerError", throwable.type().getInternalName());
 	}
 
 	@Test
@@ -3670,6 +3673,153 @@ public class EvaluatorTest extends TransformerTestBase {
 
 		assertIntValue(0, evaluate(compiled, "run", "()I", null, List.of(),
 				get("Base"), get("Child")));
+	}
+
+	@Test
+	void testListenerFailuresDoNotAffectEvaluation() {
+		compile("""
+				static int helper(int value) { return value * 2; }
+				static int returns(int value) { return helper(value) + 1; }
+				static int throwing(int value) { return helper(value) / (value - value); }
+				""");
+
+		// A listener that fails on every event, which must be logged and otherwise ignored.
+		int[] events = {0};
+		Evaluator evaluator = createEvaluator();
+		evaluator.addListener(new EvaluationListener() {
+			@Override
+			public void onInstruction(@Nullable ClassNode classNode, @Nullable MethodNode methodNode,
+			                          @Nonnull AbstractInsnNode instruction, @Nonnull ReFrame frame) {
+				events[0]++;
+				throw new IllegalStateException("instruction");
+			}
+
+			@Override
+			public void onMethodEnter(@Nonnull ClassNode classNode, @Nonnull MethodNode methodNode,
+			                          @Nonnull ReFrame frame, @Nonnull List<ClassMethodPair> stack) {
+				events[0]++;
+				throw new IllegalStateException("enter");
+			}
+
+			@Override
+			public void onMethodReturn(@Nonnull ClassNode classNode, @Nonnull MethodNode methodNode,
+			                           @Nonnull ReFrame frame, @Nonnull ReValue value, @Nonnull List<ClassMethodPair> stack) {
+				events[0]++;
+				throw new IllegalStateException("return");
+			}
+
+			@Override
+			public void onMethodThrow(@Nonnull ClassNode classNode, @Nonnull MethodNode methodNode,
+			                          @Nonnull ReFrame frame, @Nonnull ReValue exception, @Nonnull List<ClassMethodPair> stack) {
+				events[0]++;
+				throw new IllegalStateException("throw");
+			}
+		});
+
+		// Returning and throwing evaluations both have their result unchanged, and every kind of event was still delivered.
+		assertIntValue(11, assertInstanceOf(EvaluationYieldResult.class,
+				evaluator.evaluate(CLASS_NAME, "returns", "(I)I", null, List.of(IntValue.of(5)))).value());
+		int afterReturn = events[0];
+		assertTrue(afterReturn > 0);
+		EvaluationResult thrown = evaluator.evaluate(CLASS_NAME, "throwing", "(I)I", null, List.of(IntValue.of(5)));
+		EvaluationThrowsResult throwsResult = assertInstanceOf(EvaluationThrowsResult.class, thrown);
+		assertEquals("java/lang/ArithmeticException", throwsResult.exception().type().getInternalName());
+		assertTrue(events[0] > afterReturn);
+	}
+
+	@Test
+	void testEvaluateBlockYieldsTopOfStackAtEnd() {
+		compile("static int noop() { return 0; }");
+		Evaluator evaluator = createEvaluator();
+
+		// A block with no return is an incomplete expression, whose value is what is left on the stack.
+		InsnList block = new InsnList();
+		block.add(new InsnNode(Opcodes.ICONST_2));
+		block.add(new InsnNode(Opcodes.ICONST_3));
+		block.add(new InsnNode(Opcodes.IMUL));
+		ReFrame origin = new ReFrame(null, 0, 4);
+		assertTrue(evaluator.canEvaluateBlock(block, origin, Opcodes.ACC_STATIC));
+		assertIntValue(6, assertInstanceOf(EvaluationYieldResult.class, evaluator.evaluateBlock(block, origin, Opcodes.ACC_STATIC)).value());
+
+		// Locals and the stack of the origin frame are the starting state of the block.
+		InsnList continued = new InsnList();
+		continued.add(new VarInsnNode(Opcodes.ILOAD, 0));
+		continued.add(new InsnNode(Opcodes.IADD));
+		ReFrame populated = new ReFrame(null, 1, 2);
+		populated.setLocal(0, IntValue.of(5));
+		populated.push(IntValue.of(7));
+		assertIntValue(12, assertInstanceOf(EvaluationYieldResult.class, evaluator.evaluateBlock(continued, populated, Opcodes.ACC_STATIC)).value());
+
+		// A block that returns yields what it returned.
+		InsnList returning = new InsnList();
+		returning.add(new InsnNode(Opcodes.ICONST_1));
+		returning.add(new InsnNode(Opcodes.IRETURN));
+		returning.add(new InsnNode(Opcodes.ICONST_5));
+		assertIntValue(1, assertInstanceOf(EvaluationYieldResult.class, evaluator.evaluateBlock(returning, origin, Opcodes.ACC_STATIC)).value());
+	}
+
+	@Test
+	void testEvaluateBlockReportsThrownFailedAndUnbounded() {
+		compile("static int noop() { return 0; }");
+		ReFrame origin = new ReFrame(null, 1, 4);
+		origin.setLocal(0, IntValue.UNKNOWN);
+
+		// An exception that nothing in the block handles is the result.
+		InsnList dividing = new InsnList();
+		dividing.add(new InsnNode(Opcodes.ICONST_1));
+		dividing.add(new InsnNode(Opcodes.ICONST_0));
+		dividing.add(new InsnNode(Opcodes.IDIV));
+		EvaluationThrowsResult thrown = assertInstanceOf(EvaluationThrowsResult.class, createEvaluator().evaluateBlock(dividing, origin, Opcodes.ACC_STATIC));
+		assertEquals("java/lang/ArithmeticException", thrown.exception().type().getInternalName());
+
+		// A branch on a value that is not known cannot be followed.
+		LabelNode target = new LabelNode();
+		InsnList branching = new InsnList();
+		branching.add(new VarInsnNode(Opcodes.ILOAD, 0));
+		branching.add(new JumpInsnNode(Opcodes.IFEQ, target));
+		branching.add(new InsnNode(Opcodes.ICONST_1));
+		branching.add(target);
+		assertUnknownBranchFailure(createEvaluator().evaluateBlock(branching, origin, Opcodes.ACC_STATIC));
+
+		// Instructions that do not evaluate, such as allocating a type that cannot be modeled, stop evaluation before it starts.
+		InsnList unsupported = new InsnList();
+		unsupported.add(new TypeInsnNode(Opcodes.NEW, "java/lang/ProcessBuilder"));
+		assertFalse(createEvaluator().canEvaluateBlock(unsupported, origin, Opcodes.ACC_STATIC));
+		assertInstanceOf(EvaluationFailureResult.class, createEvaluator().evaluateBlock(unsupported, origin, Opcodes.ACC_STATIC));
+
+		// Throwing something that is not throwable is not a state that evaluation can continue from.
+		InsnList notThrowable = new InsnList();
+		notThrowable.add(new InsnNode(Opcodes.ICONST_1));
+		notThrowable.add(new InsnNode(Opcodes.ATHROW));
+		assertInstanceOf(EvaluationFailureResult.class, createEvaluator().evaluateBlock(notThrowable, origin, Opcodes.ACC_STATIC));
+
+		// A block that never ends is cut off by the step limit.
+		LabelNode loop = new LabelNode();
+		InsnList endless = new InsnList();
+		endless.add(loop);
+		endless.add(new JumpInsnNode(Opcodes.GOTO, loop));
+		EvaluationFailureResult unbounded = assertInstanceOf(EvaluationFailureResult.class, createEvaluator(50).evaluateBlock(endless, origin, Opcodes.ACC_STATIC));
+		assertTrue(unbounded.reason().contains("50"));
+	}
+
+	@Test
+	void testEvaluateBlockNotifiesListenersWithoutAMethod() {
+		compile("static int noop() { return 0; }");
+		Evaluator evaluator = createEvaluator();
+		List<Integer> opcodes = new ArrayList<>();
+		boolean[] hadMethod = {false};
+		evaluator.addListener((classNode, methodNode, instruction, frame) -> {
+			hadMethod[0] |= classNode != null || methodNode != null;
+			opcodes.add(instruction.getOpcode());
+			throw new IllegalStateException("A failing listener must not stop the block.");
+		});
+
+		InsnList block = new InsnList();
+		block.add(new InsnNode(Opcodes.ICONST_4));
+		block.add(new InsnNode(Opcodes.INEG));
+		assertIntValue(-4, assertInstanceOf(EvaluationYieldResult.class, evaluator.evaluateBlock(block, new ReFrame(null, 0, 2), Opcodes.ACC_STATIC)).value());
+		assertFalse(hadMethod[0]);
+		assertEquals(List.of(Opcodes.ICONST_4, Opcodes.INEG), opcodes);
 	}
 
 	private void compileStaticState() {
@@ -4255,7 +4405,7 @@ public class EvaluatorTest extends TransformerTestBase {
 		// Nothing else touches the class, so its initializer failing shows that the lookup initialized it.
 		EvaluationThrowsResult thrown = assertInstanceOf(EvaluationThrowsResult.class,
 				evaluateResult(compiled, "run", "()I", null, List.of(), true, get("ForNameFailing")));
-		assertEquals("java/lang/IllegalStateException",
+		assertEquals("java/lang/ExceptionInInitializerError",
 				assertInstanceOf(ThrowableValue.class, thrown.exception()).type().getInternalName());
 
 		// With initializers disabled, the lookup does not run the initializer.
