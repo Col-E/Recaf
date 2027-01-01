@@ -28,7 +28,8 @@ public non-sealed interface FloatValue extends ReValue {
 	 */
 	@Nonnull
 	static FloatValue of(float value) {
-		if (value == 0) return VAL_0;
+		// Compare bits, since negative zero is equal to zero but is not interchangeable with it.
+		if (Float.floatToRawIntBits(value) == 0) return VAL_0;
 		else if (value == 1) return VAL_1;
 		else if (value == -1) return VAL_M1;
 		else if (value == 2) return VAL_2;
