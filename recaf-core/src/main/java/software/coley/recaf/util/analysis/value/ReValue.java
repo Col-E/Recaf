@@ -16,7 +16,7 @@ import software.coley.recaf.util.analysis.ReInterpreter;
  *
  * @author Matt Coley
  */
-public sealed interface ReValue extends Value permits IntValue, FloatValue, DoubleValue, LongValue, ObjectValue, UninitializedValue {
+public sealed interface ReValue extends Value permits IntValueOps, FloatValueOps, DoubleValueOps, LongValueOps, ObjectValueOps, UninitializedValueOps {
 	/**
 	 * @param value
 	 * 		ASM constant value in a LDC instruction.

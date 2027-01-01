@@ -22,7 +22,7 @@ import software.coley.recaf.util.analysis.value.impl.StringValueImpl;
  *
  * @author Matt Coley
  */
-public non-sealed interface ObjectValue extends ReValue {
+public non-sealed interface ObjectValue extends ObjectValueOps {
 	ObjectValue VAL_OBJECT = new ObjectValueImpl(Types.OBJECT_TYPE, Nullness.NOT_NULL);
 	ObjectValue VAL_OBJECT_NULL = new ObjectValueImpl(Types.OBJECT_TYPE, Nullness.NULL);
 	ObjectValue VAL_OBJECT_MAYBE_NULL = new ObjectValueImpl(Types.OBJECT_TYPE, Nullness.UNKNOWN);
@@ -122,34 +122,5 @@ public non-sealed interface ObjectValue extends ReValue {
 		if (Types.CLASS_TYPE.equals(type))
 			return clazz(nullness);
 		return new ObjectValueImpl(type, nullness);
-	}
-
-	@Nonnull
-	@Override
-	Type type();
-
-	/**
-	 * @return Null state of this value.
-	 */
-	@Nonnull
-	Nullness nullness();
-
-	/**
-	 * @return {@code true} when this value is known to be {@code null}.
-	 */
-	default boolean isNull() {
-		return nullness() == Nullness.NULL;
-	}
-
-	/**
-	 * @return {@code true} when this value is known to be <b>not</b> {@code null}.
-	 */
-	default boolean isNotNull() {
-		return nullness() == Nullness.NOT_NULL;
-	}
-
-	@Override
-	default int getSize() {
-		return 1;
 	}
 }
