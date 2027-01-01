@@ -12,6 +12,7 @@ import me.darknet.dex.tree.definitions.instructions.Binary2AddrInstruction;
 import me.darknet.dex.tree.definitions.instructions.BinaryInstruction;
 import me.darknet.dex.tree.definitions.instructions.BinaryLiteralInstruction;
 import me.darknet.dex.tree.definitions.instructions.BranchInstruction;
+import me.darknet.dex.tree.definitions.instructions.BranchZeroInstruction;
 import me.darknet.dex.tree.definitions.instructions.CheckCastInstruction;
 import me.darknet.dex.tree.definitions.instructions.CompareInstruction;
 import me.darknet.dex.tree.definitions.instructions.ConstInstruction;
@@ -203,6 +204,10 @@ public final class MethodInstructionNormalizer {
 		if (entry >= 0)
 			normalizedSuccessors.put(entry, new HashSet<>());
 		for (int rawIndex = reachable.nextSetBit(0); rawIndex >= 0; rawIndex = reachable.nextSetBit(rawIndex + 1)) {
+			// Metadata only flows into the instruction after it, which has its own edges. Modeling that flow here
+			// would add a self-edge to the next instruction for every label, so the result would depend on label count.
+			if (AsmInsnUtil.isMetaData(method.instructions.get(rawIndex)))
+				continue;
 			int from = normalizeInsnIndex(method, rawIndex);
 			if (from < 0)
 				continue;
@@ -273,6 +278,9 @@ public final class MethodInstructionNormalizer {
 		if (entry >= 0)
 			normalizedSuccessors.put(entry, new HashSet<>());
 		for (int rawIndex = reachable.nextSetBit(0); rawIndex >= 0; rawIndex = reachable.nextSetBit(rawIndex + 1)) {
+			// Same as the JVM variant, labels and nops only flow into the next executable instruction.
+			if (!isDexExecutable(instructions.get(rawIndex)))
+				continue;
 			int from = normalizeInsnIndex(instructions, rawIndex);
 			if (from < 0)
 				continue;
@@ -297,7 +305,7 @@ public final class MethodInstructionNormalizer {
 			Instruction instruction = instructions.get(rawIndex);
 			if (!isDexExecutable(instruction))
 				continue;
-			if (instruction instanceof BranchInstruction)
+			if (instruction instanceof BranchInstruction || instruction instanceof BranchZeroInstruction)
 				branchCount++;
 			else if (instruction instanceof PackedSwitchInstruction || instruction instanceof SparseSwitchInstruction)
 				switchCount++;
@@ -421,6 +429,7 @@ public final class MethodInstructionNormalizer {
 			case ArrayLengthInstruction array -> TOKEN_ARRAY_LENGTH;
 			case GotoInstruction jump -> TOKEN_GOTO;
 			case BranchInstruction jump -> TOKEN_BRANCH;
+			case BranchZeroInstruction jump -> TOKEN_BRANCH;
 			case PackedSwitchInstruction table -> PREFIX_SWITCH + sizeBucket(table.targets().size());
 			case SparseSwitchInstruction table -> PREFIX_SWITCH + sizeBucket(table.targets().size());
 			case ReturnInstruction ret -> TOKEN_RETURN;
@@ -572,7 +581,7 @@ public final class MethodInstructionNormalizer {
 		normalizedSuccessors.forEach((k, successors) -> edgeCountBox.increment(successors.size()));
 		int edgeCount = Math.toIntExact(edgeCountBox.get());
 		int blockCount = leaders.size();
-		int cyclomaticComplexity = Math.max(1, edgeCount - blockCount + 2);
+		int cyclomaticComplexity = Math.max(1, edgeCount - normalizedSuccessors.size() + 2);
 		return new long[]{blockCount, edgeCount, branchCount, switchCount, handlerCount, exitCount, cyclomaticComplexity};
 	}
 
