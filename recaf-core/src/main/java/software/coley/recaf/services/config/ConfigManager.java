@@ -83,15 +83,17 @@ public class ConfigManager implements Service {
 		load();
 	}
 
+	@PreDestroy
+	private void shutdown() {
+		// Skip persisting in test environments
+		if (!TestEnvironment.isTestEnv())
+			save();
+	}
+
 	/**
 	 * Save all current config values to disk.
 	 */
-	@PreDestroy
 	public void save() {
-		// Skip persisting in test environments
-		if (TestEnvironment.isTestEnv())
-			return;
-
 		Gson gson = gsonProvider.getGson();
 		for (ConfigContainer container : containers.values()) {
 			// Skip writing empty containers
