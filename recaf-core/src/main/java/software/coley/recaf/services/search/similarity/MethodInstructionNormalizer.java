@@ -197,19 +197,19 @@ public final class MethodInstructionNormalizer {
 		AsmInsnUtil.populateFlowMaps(method, successorMap, predecessorMap);
 		BitSet reachable = AsmInsnUtil.computeReachable(size, successorMap);
 
-		// Normalize the flow maps by skipping metadata instructions and remapping indices to the next real instruction.
+		// Normalize the flow maps by skipping instructions without a token and remapping indices to the next one with a token.
 		Int2ObjectMap<Set<Integer>> normalizedSuccessors = new Int2ObjectMap<>();
 		Int2ObjectMap<Set<Integer>> normalizedPredecessors = new Int2ObjectMap<>();
 		int entry = normalizeInsnIndex(method, 0);
-		if (entry >= 0)
-			normalizedSuccessors.put(entry, new HashSet<>());
+		if (entry < 0)
+			return EMPTY_FLOW_VECTOR.clone();
+		normalizedSuccessors.put(entry, new HashSet<>());
 		for (int rawIndex = reachable.nextSetBit(0); rawIndex >= 0; rawIndex = reachable.nextSetBit(rawIndex + 1)) {
-			// Metadata only flows into the instruction after it, which has its own edges. Modeling that flow here
-			// would add a self-edge to the next instruction for every label, so the result would depend on label count.
-			if (AsmInsnUtil.isMetaData(method.instructions.get(rawIndex)))
-				continue;
+			// Instructions without a token only flow into the instruction after them, which has its own edges.
+			// Modeling that flow here would add a self-edge to the next instruction for every label,
+			// and the result would depend on things that do not affect behavior such as label and local variable access counts.
 			int from = normalizeInsnIndex(method, rawIndex);
-			if (from < 0)
+			if (from != rawIndex)
 				continue;
 			Set<Integer> successors = normalizedSuccessors.computeIfAbsent(from, ignored -> new HashSet<>());
 			for (int rawSuccessor : successorMap.getOrDefault(rawIndex, Collections.emptyList())) {
@@ -271,18 +271,17 @@ public final class MethodInstructionNormalizer {
 		populateFlowMaps(code, successorMap, predecessorMap);
 		BitSet reachable = computeReachable(instructions.size(), successorMap);
 
-		// Normalize the flow maps by skipping metadata instructions and remapping indices to the next real instruction.
+		// Normalize the flow maps by skipping instructions without a token and remapping indices to the next one with a token.
 		Int2ObjectMap<Set<Integer>> normalizedSuccessors = new Int2ObjectMap<>();
 		Int2ObjectMap<Set<Integer>> normalizedPredecessors = new Int2ObjectMap<>();
 		int entry = normalizeInsnIndex(instructions, 0);
-		if (entry >= 0)
-			normalizedSuccessors.put(entry, new HashSet<>());
+		if (entry < 0)
+			return EMPTY_FLOW_VECTOR.clone();
+		normalizedSuccessors.put(entry, new HashSet<>());
 		for (int rawIndex = reachable.nextSetBit(0); rawIndex >= 0; rawIndex = reachable.nextSetBit(rawIndex + 1)) {
-			// Same as the JVM variant, labels and nops only flow into the next executable instruction.
-			if (!isDexExecutable(instructions.get(rawIndex)))
-				continue;
+			// Same as the JVM variant, instructions without a token only flow into the next instruction.
 			int from = normalizeInsnIndex(instructions, rawIndex);
-			if (from < 0)
+			if (from != rawIndex)
 				continue;
 			Set<Integer> successors = normalizedSuccessors.computeIfAbsent(from, ignored -> new HashSet<>());
 			for (int rawSuccessor : successorMap.getOrDefault(rawIndex, Collections.emptyList())) {
@@ -374,19 +373,15 @@ public final class MethodInstructionNormalizer {
 			case AbstractInsnNode.VAR_INSN -> null;
 			case AbstractInsnNode.INSN -> normalizeJvmInsn(insn.getOpcode());
 			case AbstractInsnNode.INT_INSN -> normalizeJvmIntInstruction((IntInsnNode) insn);
-			case AbstractInsnNode.JUMP_INSN ->
-					insn.getOpcode() == Opcodes.GOTO || insn.getOpcode() == Opcodes.JSR ? TOKEN_GOTO : TOKEN_BRANCH;
+			case AbstractInsnNode.JUMP_INSN -> insn.getOpcode() == Opcodes.GOTO || insn.getOpcode() == Opcodes.JSR ? TOKEN_GOTO : TOKEN_BRANCH;
 			case AbstractInsnNode.TYPE_INSN -> normalizeJvmTypeInstruction((TypeInsnNode) insn);
 			case AbstractInsnNode.FIELD_INSN -> normalizeJvmFieldInstruction((FieldInsnNode) insn);
 			case AbstractInsnNode.METHOD_INSN -> PREFIX_INVOKE + methodDescriptorToken(((MethodInsnNode) insn).desc);
-			case AbstractInsnNode.INVOKE_DYNAMIC_INSN ->
-					PREFIX_INVOKE_DYNAMIC + methodDescriptorToken(((InvokeDynamicInsnNode) insn).desc);
+			case AbstractInsnNode.INVOKE_DYNAMIC_INSN -> PREFIX_INVOKE_DYNAMIC + methodDescriptorToken(((InvokeDynamicInsnNode) insn).desc);
 			case AbstractInsnNode.LDC_INSN -> normalizeJvmLdc((LdcInsnNode) insn);
 			case AbstractInsnNode.IINC_INSN -> TOKEN_ARITH_INT;
-			case AbstractInsnNode.TABLESWITCH_INSN ->
-					PREFIX_SWITCH + sizeBucket(((TableSwitchInsnNode) insn).labels.size());
-			case AbstractInsnNode.LOOKUPSWITCH_INSN ->
-					PREFIX_SWITCH + sizeBucket(((LookupSwitchInsnNode) insn).labels.size());
+			case AbstractInsnNode.TABLESWITCH_INSN -> PREFIX_SWITCH + sizeBucket(((TableSwitchInsnNode) insn).labels.size());
+			case AbstractInsnNode.LOOKUPSWITCH_INSN -> PREFIX_SWITCH + sizeBucket(((LookupSwitchInsnNode) insn).labels.size());
 			case AbstractInsnNode.MULTIANEWARRAY_INSN -> normalizeJvmMultiArray((MultiANewArrayInsnNode) insn);
 			default -> null;
 		};
@@ -419,9 +414,9 @@ public final class MethodInstructionNormalizer {
 			case InstanceOfInstruction cast -> PREFIX_INSTANCEOF + typeToken(Type.getType(cast.type().descriptor()));
 			case NewInstanceInstruction instance -> PREFIX_NEW + typeToken(Type.getType(instance.type().descriptor()));
 			case NewArrayInstruction instance ->
-					PREFIX_ARRAY_NEW + typeToken(Type.getType(instance.componentType().descriptor()));
+					PREFIX_ARRAY_NEW + dexArrayComponentToken(instance.componentType().descriptor());
 			case FilledNewArrayInstruction array ->
-					PREFIX_ARRAY_NEW_FILLED + typeToken(Type.getType(array.componentType().descriptor()));
+					PREFIX_ARRAY_NEW_FILLED + dexArrayComponentToken(array.componentType().descriptor());
 			case FillArrayDataInstruction array ->
 					PREFIX_ARRAY_FILL + sizeBucket(Math.max(1, array.data().length / Math.max(array.elementSize(), 1)));
 			case ArrayInstruction array ->
@@ -434,10 +429,10 @@ public final class MethodInstructionNormalizer {
 			case SparseSwitchInstruction table -> PREFIX_SWITCH + sizeBucket(table.targets().size());
 			case ReturnInstruction ret -> TOKEN_RETURN;
 			case ThrowInstruction throwing -> TOKEN_THROW;
-			case UnaryInstruction op -> TOKEN_UNARY;
+			case UnaryInstruction op -> isDexConversion(op.opcode()) ? TOKEN_CONVERT : TOKEN_UNARY;
 			case BinaryInstruction op -> TOKEN_ARITH;
 			case Binary2AddrInstruction op -> TOKEN_ARITH;
-			case BinaryLiteralInstruction op -> TOKEN_ARITH;
+			case BinaryLiteralInstruction op -> isDexInPlaceIncrement(op) ? TOKEN_ARITH_INT : TOKEN_ARITH;
 			case CompareInstruction op -> TOKEN_COMPARE;
 			case MonitorInstruction monitor -> monitor.exit() ? TOKEN_MONITOR_EXIT : TOKEN_MONITOR_ENTER;
 			default -> null;
@@ -546,6 +541,29 @@ public final class MethodInstructionNormalizer {
 		return TOKEN_CONST_HANDLE;
 	}
 
+	private static boolean isDexInPlaceIncrement(@Nonnull BinaryLiteralInstruction op) {
+		// Is this effectively the JVM's IINC?
+		int opcode = op.opcode();
+		return op.dest() == op.src()
+				&& (opcode == me.darknet.dex.file.instructions.Opcodes.ADD_INT_LIT8
+				|| opcode == me.darknet.dex.file.instructions.Opcodes.ADD_INT_LIT16);
+	}
+
+	private static boolean isDexConversion(int opcode) {
+		// Unary instructions include negation and bitwise not, which the JVM has dedicated instructions for,
+		// and the conversions between number types, which are distinct in the JVM as well.
+		return opcode >= me.darknet.dex.file.instructions.Opcodes.INT_TO_LONG
+				&& opcode <= me.darknet.dex.file.instructions.Opcodes.INT_TO_SHORT;
+	}
+
+	@Nonnull
+	private static String dexArrayComponentToken(@Nonnull String arrayDescriptor) {
+		// Despite the name on the instruction models, Dalvik array creation refers to the array type and not its component.
+		// The JVM instructions refer to the component, so the type is unwrapped by one dimension to get the same token.
+		String component = arrayDescriptor.startsWith("[") ? arrayDescriptor.substring(1) : arrayDescriptor;
+		return typeToken(Type.getType(component));
+	}
+
 	@Nonnull
 	private static String dexFieldAccessToken(@Nonnull String fieldOp, @Nonnull Type type) {
 		String prefix = fieldOp.startsWith("iput") || fieldOp.startsWith("sput") ? PREFIX_FIELD_PUT : PREFIX_FIELD_GET;
@@ -590,7 +608,7 @@ public final class MethodInstructionNormalizer {
 			return -1;
 
 		AbstractInsnNode insn = method.instructions.get(rawIndex);
-		while (insn != null && AsmInsnUtil.isMetaData(insn))
+		while (insn != null && normalizeInstruction(insn) == null)
 			insn = insn.getNext();
 		return insn == null ? -1 : method.instructions.indexOf(insn);
 	}
@@ -599,7 +617,7 @@ public final class MethodInstructionNormalizer {
 		if (rawIndex < 0 || rawIndex >= instructions.size())
 			return -1;
 		for (int i = rawIndex; i < instructions.size(); i++)
-			if (isDexExecutable(instructions.get(i)))
+			if (normalizeInstruction(instructions.get(i)) != null)
 				return i;
 		return -1;
 	}

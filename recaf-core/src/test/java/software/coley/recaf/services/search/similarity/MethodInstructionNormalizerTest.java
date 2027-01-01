@@ -151,6 +151,41 @@ class MethodInstructionNormalizerTest {
 	}
 
 	@Test
+	void jvmAndDexLocalArithmeticProduceTheSameTokens() {
+		// 'i++' and 'i = (char) i', which loops are full of.
+		MethodNode jvm = new MethodNode();
+		jvm.instructions.add(new IincInsnNode(1, 1));
+		jvm.instructions.add(new InsnNode(I2C));
+		jvm.instructions.add(new InsnNode(I2L));
+		jvm.instructions.add(new InsnNode(INEG));
+
+		Code dex = new Code(0, 0, 4);
+		dex.addInstruction(new BinaryLiteralInstruction(Opcodes.ADD_INT_LIT8, 1, 1, 1));
+		dex.addInstruction(new UnaryInstruction(Opcodes.INT_TO_CHAR, 1, 1));
+		dex.addInstruction(new UnaryInstruction(Opcodes.INT_TO_LONG, 1, 1));
+		dex.addInstruction(new UnaryInstruction(Opcodes.NEG_INT, 1, 1));
+
+		assertThat(MethodInstructionNormalizer.normalizeInstructions(dex))
+				.isEqualTo(MethodInstructionNormalizer.normalizeInstructions(jvm));
+	}
+
+	@Test
+	void jvmAndDexArrayCreationProduceTheSameTokens() {
+		MethodNode jvm = new MethodNode();
+		jvm.instructions.add(new IntInsnNode(NEWARRAY, T_CHAR));
+		jvm.instructions.add(new TypeInsnNode(ANEWARRAY, "java/lang/String"));
+		jvm.instructions.add(new TypeInsnNode(ANEWARRAY, "[I"));
+
+		Code dex = new Code(0, 0, 4);
+		dex.addInstruction(new NewArrayInstruction(0, 1, Types.arrayTypeFromDescriptor("[C")));
+		dex.addInstruction(new NewArrayInstruction(0, 1, Types.arrayTypeFromDescriptor("[Ljava/lang/String;")));
+		dex.addInstruction(new NewArrayInstruction(0, 1, Types.arrayTypeFromDescriptor("[[I")));
+
+		assertThat(MethodInstructionNormalizer.normalizeInstructions(dex))
+				.isEqualTo(MethodInstructionNormalizer.normalizeInstructions(jvm));
+	}
+
+	@Test
 	void hasExecutableInstructionsIgnoresNullAndEmptyCode() {
 		assertThat(MethodInstructionNormalizer.hasExecutableInstructions(null)).isFalse();
 		assertThat(MethodInstructionNormalizer.hasExecutableInstructions(new Code(0, 0, 1))).isFalse();
@@ -252,7 +287,7 @@ class MethodInstructionNormalizerTest {
 			insns.add(new InsnNode(POP));
 			insns.add(new InsnNode(RETURN));
 		});
-		assertThat(MethodInstructionNormalizer.computeControlFlowVector(method)).containsExactly(1, 4, 0, 0, 0, 1, 1);
+		assertThat(MethodInstructionNormalizer.computeControlFlowVector(method)).containsExactly(1, 2, 0, 0, 0, 1, 1);
 	}
 
 	@Test
@@ -272,7 +307,7 @@ class MethodInstructionNormalizerTest {
 			insns.add(end);
 			insns.add(new InsnNode(RETURN));
 		});
-		assertThat(MethodInstructionNormalizer.computeControlFlowVector(diamond)).containsExactly(4, 8, 1, 0, 0, 1, 2);
+		assertThat(MethodInstructionNormalizer.computeControlFlowVector(diamond)).containsExactly(4, 5, 1, 0, 0, 1, 2);
 
 		// while (x) { x-- }
 		MethodNode loop = method(insns -> {
@@ -286,7 +321,7 @@ class MethodInstructionNormalizerTest {
 			insns.add(end);
 			insns.add(new InsnNode(RETURN));
 		});
-		assertThat(MethodInstructionNormalizer.computeControlFlowVector(loop)).containsExactly(3, 5, 1, 0, 0, 1, 2);
+		assertThat(MethodInstructionNormalizer.computeControlFlowVector(loop)).containsExactly(3, 4, 1, 0, 0, 1, 2);
 	}
 
 	@Test
@@ -319,6 +354,40 @@ class MethodInstructionNormalizerTest {
 		});
 		assertThat(MethodInstructionNormalizer.computeControlFlowVector(padded))
 				.containsExactly(MethodInstructionNormalizer.computeControlFlowVector(plain));
+	}
+
+	@Test
+	void jvmFlowVectorIsUnaffectedByInstructionsWithoutTokens() {
+		// Loads, stores and stack shuffling exist for the JVM's stack machine, and have no counterpart in Dalvik.
+		MethodNode plain = method(insns -> {
+			LabelNode end = new LabelNode();
+			insns.add(new JumpInsnNode(IFNULL, end));
+			insns.add(new MethodInsnNode(INVOKESTATIC, "a/B", "m", "()V"));
+			insns.add(end);
+			insns.add(new InsnNode(RETURN));
+		});
+		MethodNode stackHeavy = method(insns -> {
+			LabelNode end = new LabelNode();
+			insns.add(new VarInsnNode(ALOAD, 0));
+			insns.add(new InsnNode(DUP));
+			insns.add(new VarInsnNode(ASTORE, 1));
+			insns.add(new JumpInsnNode(IFNULL, end));
+			insns.add(new InsnNode(NOP));
+			insns.add(new VarInsnNode(ALOAD, 1));
+			insns.add(new InsnNode(POP));
+			insns.add(new MethodInsnNode(INVOKESTATIC, "a/B", "m", "()V"));
+			insns.add(end);
+			insns.add(new InsnNode(RETURN));
+		});
+		assertThat(MethodInstructionNormalizer.computeControlFlowVector(stackHeavy))
+				.containsExactly(MethodInstructionNormalizer.computeControlFlowVector(plain));
+
+		// Code with nothing meaningful in it has nothing to measure.
+		MethodNode nothing = method(insns -> {
+			insns.add(new VarInsnNode(ILOAD, 0));
+			insns.add(new InsnNode(POP));
+		});
+		assertThat(MethodInstructionNormalizer.computeControlFlowVector(nothing)).containsExactly(0, 0, 0, 0, 0, 0, 0);
 	}
 
 	@Test
@@ -421,11 +490,10 @@ class MethodInstructionNormalizerTest {
 		// Both kinds of conditional jump count as branches, whether comparing two registers or against zero.
 		Code compareRegisters = dexDiamond(end -> new BranchInstruction(0, 0, 1, end));
 		Code compareZero = dexDiamond(end -> new BranchZeroInstruction(0, 0, end));
-		assertThat(MethodInstructionNormalizer.computeControlFlowVector(compareRegisters)).containsExactly(4, 7, 1, 0, 0, 1, 2);
-		assertThat(MethodInstructionNormalizer.computeControlFlowVector(compareZero)).containsExactly(4, 7, 1, 0, 0, 1, 2);
+		assertThat(MethodInstructionNormalizer.computeControlFlowVector(compareRegisters)).containsExactly(4, 5, 1, 0, 0, 1, 2);
+		assertThat(MethodInstructionNormalizer.computeControlFlowVector(compareZero)).containsExactly(4, 5, 1, 0, 0, 1, 2);
 
 		// Same shape as the JVM diamond in the test above, so they should look the same.
-		// The edge count differs since that is per instruction, and the JVM variant loads its operand first.
 		MethodNode jvm = method(insns -> {
 			LabelNode otherwise = new LabelNode();
 			LabelNode end = new LabelNode();
@@ -440,11 +508,8 @@ class MethodInstructionNormalizerTest {
 			insns.add(end);
 			insns.add(new InsnNode(RETURN));
 		});
-		long[] dexVector = MethodInstructionNormalizer.computeControlFlowVector(compareZero);
-		long[] jvmVector = MethodInstructionNormalizer.computeControlFlowVector(jvm);
-		for (int i = 0; i < dexVector.length; i++)
-			if (i != 1)
-				assertThat(dexVector[i]).as("Vector item %d", i).isEqualTo(jvmVector[i]);
+		assertThat(MethodInstructionNormalizer.computeControlFlowVector(compareZero))
+				.containsExactly(MethodInstructionNormalizer.computeControlFlowVector(jvm));
 	}
 
 	@Test
@@ -468,6 +533,31 @@ class MethodInstructionNormalizerTest {
 			instructions.add(new ReturnInstruction());
 		});
 		assertThat(MethodInstructionNormalizer.computeControlFlowVector(padded))
+				.containsExactly(MethodInstructionNormalizer.computeControlFlowVector(plain));
+	}
+
+	@Test
+	void dexFlowVectorIsUnaffectedByMoves() {
+		Code plain = code(instructions -> {
+			Label end = new Label();
+			instructions.add(new InvokeInstruction(Invoke.STATIC, Types.OBJECT, "m", Types.methodTypeFromDescriptor("()I")));
+			instructions.add(new BranchZeroInstruction(0, 0, end));
+			instructions.add(new ConstInstruction(1, 1));
+			instructions.add(end);
+			instructions.add(new ReturnInstruction());
+		});
+		Code withMoves = code(instructions -> {
+			Label end = new Label();
+			instructions.add(new InvokeInstruction(Invoke.STATIC, Types.OBJECT, "m", Types.methodTypeFromDescriptor("()I")));
+			instructions.add(new MoveResultInstruction(Opcodes.MOVE_RESULT, 0, 0));
+			instructions.add(new MoveInstruction(Opcodes.MOVE, 2, 0));
+			instructions.add(new BranchZeroInstruction(0, 0, end));
+			instructions.add(new ConstInstruction(1, 1));
+			instructions.add(new MoveInstruction(Opcodes.MOVE, 3, 1));
+			instructions.add(end);
+			instructions.add(new ReturnInstruction());
+		});
+		assertThat(MethodInstructionNormalizer.computeControlFlowVector(withMoves))
 				.containsExactly(MethodInstructionNormalizer.computeControlFlowVector(plain));
 	}
 
@@ -712,17 +802,30 @@ class MethodInstructionNormalizerTest {
 				Arguments.of("aput", new ArrayInstruction(Opcodes.APUT - Opcodes.AGET, 0, 1, 2), "ARRAY_PUT"),
 				Arguments.of("aput-byte", new ArrayInstruction(Opcodes.APUT_BYTE - Opcodes.AGET, 0, 1, 2), "ARRAY_PUT"),
 				Arguments.of("array-length", new ArrayLengthInstruction(0, 1), "ARRAY_LENGTH"),
-				Arguments.of("new-array", new NewArrayInstruction(0, 1, Types.INT), "ARRAY_NEW:INT"),
-				Arguments.of("filled-new-array", new FilledNewArrayInstruction(object, 0, 1), "ARRAY_NEW_FILLED:" + STRING_TOKEN),
+				// The type operand of array creation is the array type, not the element type.
+				Arguments.of("new-array", new NewArrayInstruction(0, 1, Types.arrayTypeFromDescriptor("[I")), "ARRAY_NEW:INT"),
+				Arguments.of("new-array multi", new NewArrayInstruction(0, 1, Types.arrayTypeFromDescriptor("[[I")), "ARRAY_NEW:ARRAY[1]:INT"),
+				Arguments.of("new-array objects", new NewArrayInstruction(0, 1, Types.arrayTypeFromDescriptor("[Ljava/lang/String;")),
+						"ARRAY_NEW:" + STRING_TOKEN),
+				Arguments.of("filled-new-array", new FilledNewArrayInstruction(Types.arrayTypeFromDescriptor("[Ljava/lang/String;"), 0, 1),
+						"ARRAY_NEW_FILLED:" + STRING_TOKEN),
 				Arguments.of("fill-array-data 1", new FillArrayDataInstruction(0, new byte[4], 4), "ARRAY_FILL:1"),
 				Arguments.of("fill-array-data 8", new FillArrayDataInstruction(0, new byte[8], 1), "ARRAY_FILL:8-15"),
 				Arguments.of("fill-array-data empty", new FillArrayDataInstruction(0, new byte[0], 0), "ARRAY_FILL:1"),
 
 				// Operations
 				Arguments.of("neg-int", new UnaryInstruction(Opcodes.NEG_INT, 0, 1), "UNARY"),
+				Arguments.of("not-long", new UnaryInstruction(Opcodes.NOT_LONG, 0, 1), "UNARY"),
+				Arguments.of("neg-double", new UnaryInstruction(Opcodes.NEG_DOUBLE, 0, 1), "UNARY"),
+				Arguments.of("int-to-long", new UnaryInstruction(Opcodes.INT_TO_LONG, 0, 1), "CONVERT"),
+				Arguments.of("double-to-float", new UnaryInstruction(Opcodes.DOUBLE_TO_FLOAT, 0, 1), "CONVERT"),
+				Arguments.of("int-to-short", new UnaryInstruction(Opcodes.INT_TO_SHORT, 0, 1), "CONVERT"),
 				Arguments.of("add-int", new BinaryInstruction(Opcodes.ADD_INT, 0, 1, 2), "ARITH"),
 				Arguments.of("add-int/2addr", new Binary2AddrInstruction(Opcodes.ADD_INT_2ADDR, 0, 1), "ARITH"),
 				Arguments.of("add-int/lit8", new BinaryLiteralInstruction(Opcodes.ADD_INT_LIT8, 0, 1, 2), "ARITH"),
+				Arguments.of("add-int/lit8 in place", new BinaryLiteralInstruction(Opcodes.ADD_INT_LIT8, 1, 1, 1), "ARITH:INT"),
+				Arguments.of("add-int/lit16 in place", new BinaryLiteralInstruction(Opcodes.ADD_INT_LIT16, 1, 1, 300), "ARITH:INT"),
+				Arguments.of("mul-int/lit8 in place", new BinaryLiteralInstruction(Opcodes.MUL_INT_LIT8, 1, 1, 2), "ARITH"),
 				Arguments.of("cmpl-float", new CompareInstruction(Opcodes.CMPL_FLOAT, 0, 1, 2), "COMPARE"),
 
 				// Flow
